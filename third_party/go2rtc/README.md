@@ -8,4 +8,9 @@ It is built with `go2rtc-xiaomi-control.patch` from
 `LICENSE.xiaomi-control-patch`). The patch adds `POST /api/xiaomi/command`, used here for pan/tilt of Xiaomi cameras
 (MISS command `0x112`). This is an unofficial build: do not report its issues to the go2rtc project.
 
+`go2rtc-xiaomi-remote.patch` lets Xiaomi `cs2` cameras in another network connect through the CS2 servers (UDP hole
+punching), as the Mi Home app does. `pkg/xiaomi/miss/cs2/server.go` comes from
+[xiaomi-pc-view](https://github.com/genosajd/xiaomi-pc-view) (MIT, see `LICENSE.xiaomi-pc-view`). Enabled with `p2p=server`
+in the `xiaomi://` URL, and used automatically when the camera does not answer in the LAN.
+
 `src/renderer/vendor/video-rtc.js` is go2rtc's browser player (same license).

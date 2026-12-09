@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Builds go2rtc (official v1.9.14 sources) + the go2rtc-xiaomi-control patch, which adds Xiaomi pan/tilt commands.
+# Builds go2rtc (official v1.9.14 sources) + two patches:
+#   go2rtc-xiaomi-control.patch - Xiaomi pan/tilt commands
+#   go2rtc-xiaomi-remote.patch  - Xiaomi cameras in another network (through the CS2 servers, like Mi Home)
 # Output: bin/go2rtc.exe (Windows x64) and bin/go2rtc for the current OS when GOOS is not set.
 # Requires git and Go 1.24+.
 #   bash scripts/build-go2rtc.sh            -> Windows x64 (default)
@@ -8,7 +10,7 @@ set -euo pipefail
 
 GO2RTC_VERSION="1.9.14"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PATCH="$ROOT/third_party/go2rtc/go2rtc-xiaomi-control.patch"
+PATCHES="$ROOT/third_party/go2rtc/go2rtc-xiaomi-control.patch $ROOT/third_party/go2rtc/go2rtc-xiaomi-remote.patch"
 OUT="$ROOT/bin"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -18,8 +20,10 @@ git -c core.autocrlf=false -c advice.detachedHead=false clone --quiet --depth 1 
   --branch "v$GO2RTC_VERSION" https://github.com/AlexxIT/go2rtc.git "$WORK/go2rtc"
 
 cd "$WORK/go2rtc"
-git apply --check "$PATCH"
-git apply "$PATCH"
+for patch in $PATCHES; do
+  git apply --check "$patch"
+  git apply "$patch"
+done
 
 mkdir -p "$OUT"
 if [ "${TARGET:-windows}" = "native" ]; then

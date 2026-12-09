@@ -37,7 +37,7 @@
 
 - **מצלמות באותה רשת כמו המחשב:** עובד ישירות.
 - **ריולינק ברשת אחרת:** הדרך המומלצת היא [Tailscale](https://tailscale.com) (VPN פרטי וחינמי). מתקינים Tailscale על המחשב, ועל מחשב או Raspberry Pi שדולק כל הזמן באתר של ה-NVR, ומגדירים אותו כ-subnet router. אחרי זה כתובת ה-NVR המקומית עובדת גם מהבית. לא מומלץ לפתוח פורטים בראוטר.
-- **שיומי ברשת אחרת:** החיבור לשיומי עובד רק מתוך אותה רשת. לכן באתר של המצלמה צריך מחשב קטן שדולק כל הזמן ומריץ את `go2rtc.exe` (אותו קובץ שמגיע עם האפליקציה) עם הקובץ [`site-server/go2rtc.example.yaml`](site-server/go2rtc.example.yaml), ו-Tailscale. באפליקציה מוסיפים "מצלמה מאתר מרוחק" עם כתובת ה-Tailscale של המחשב הזה ושם הזרם. ההזזה עובדת גם כך.
+- **שיומי בבית אחר:** בהגדרות המצלמה מסמנים "המצלמה נמצאת ברשת אחרת". החיבור עובר אז דרך השרתים של שיומי, כמו באפליקציית Mi Home, ולא צריך מחשב בבית השני. בפעם הראשונה Windows ישאל אם לאפשר ל-go2rtc גישה לרשת, וצריך לאשר. אם זה לא עובד עם הדגם שלך, הפתרון החלופי הוא מחשב קטן שדולק כל הזמן בבית השני, שמריץ את `go2rtc.exe` עם [`site-server/go2rtc.example.yaml`](site-server/go2rtc.example.yaml) ו-Tailscale, ובאפליקציה מוסיפים "מצלמה מאתר מרוחק".
 
 ## פרטיות וסיסמאות
 
@@ -64,7 +64,7 @@ npm test
 ## רכיבים
 
 - [go2rtc](https://github.com/AlexxIT/go2rtc) מתחבר למצלמות ומעביר את הווידאו לחלון האפליקציה.
-- לשליטה בהזזת שיומי נבנית גרסה של go2rtc עם התיקון של [homebridge-xiaomi-go2rtc](https://github.com/moguennouni/homebridge-xiaomi-go2rtc). פרטים ורישיונות ב-[`third_party/go2rtc`](third_party/go2rtc).
+- לשליטה בהזזת שיומי ולחיבור לשיומי מרשת אחרת נבנית גרסה של go2rtc עם תיקונים מ-[homebridge-xiaomi-go2rtc](https://github.com/moguennouni/homebridge-xiaomi-go2rtc) ומ-[xiaomi-pc-view](https://github.com/genosajd/xiaomi-pc-view). פרטים ורישיונות ב-[`third_party/go2rtc`](third_party/go2rtc).
 - ממשק: Electron.
 
 </div>

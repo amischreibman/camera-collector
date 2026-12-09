@@ -28,6 +28,12 @@ function reolinkUrl(cam, quality) {
 function xiaomiUrl(cam, quality) {
   const url = new URL(cam.url);
   url.searchParams.set('subtype', quality);
+  // Camera in another network: connect through Xiaomi's CS2 servers instead of the LAN
+  if (cam.remote) {
+    url.searchParams.set('p2p', 'server');
+  } else {
+    url.searchParams.delete('p2p');
+  }
   if (Number(cam.lens) === 2) {
     url.searchParams.set('channel', '2');
   } else {

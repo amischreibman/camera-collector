@@ -23,6 +23,7 @@ test('xiaomi dual camera: lens 2 adds channel=2, quality is set', () => {
   assert.doesNotMatch(streams.top, /channel=/);
   assert.match(streams.top_hd, /subtype=hd/);
   assert.match(streams.bottom, /channel=2/);
+  assert.doesNotMatch(streams.top, /p2p=/);
   assert.match(streams.bottom, /^xiaomi:\/\/123:de@192\.168\.1\.9\?did=555/);
 });
 
@@ -71,4 +72,11 @@ test('ptz request for remote camera goes to the remote go2rtc', () => {
 
 test('ptz refused when not enabled', () => {
   assert.throws(() => ptzRequest({ id: 'x', type: 'xiaomi' }, 'up', false, 'http://127.0.0.1:1'));
+});
+
+test('xiaomi camera in another network connects through the CS2 servers', () => {
+  const url = 'xiaomi://123:de@192.168.1.9?did=555&model=xiaomi.camera.abc';
+  const streams = buildStreams([{ id: 'x', type: 'xiaomi', url, lens: '1', remote: true }]);
+  assert.match(streams.x, /p2p=server/);
+  assert.match(streams.x_hd, /p2p=server/);
 });
