@@ -1,0 +1,53 @@
+{
+  "name": "camera-collector",
+  "productName": "Camera Collector",
+  "version": "0.1.0",
+  "description": "Simple desktop viewer for live security cameras from several sources (Reolink NVR, RTSP, Xiaomi).",
+  "main": "src/main.js",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"test/*.test.js\"",
+    "build:go2rtc": "bash scripts/build-go2rtc.sh",
+    "dist": "electron-builder --win --x64"
+  },
+  "dependencies": {
+    "yaml": "^2.8.1"
+  },
+  "devDependencies": {
+    "electron": "^45.6.2",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "local.camera-collector",
+    "productName": "Camera Collector",
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "bin/",
+        "to": "bin/",
+        "filter": [
+          "go2rtc*"
+        ]
+      },
+      {
+        "from": "third_party/",
+        "to": "third_party/"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}

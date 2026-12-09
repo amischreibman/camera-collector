@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; connect-src ws://127.0.0.1:* http://127.0.0.1:*; media-src 'self' blob:; img-src 'self' data:; style-src 'self' 'unsafe-inline'">
+  <title>Camera Collector</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header id="toolbar">
+    <div class="layouts" id="layouts"></div>
+    <div class="spacer"></div>
+    <span id="error" class="error-banner" hidden></span>
+    <button id="btn-fullscreen" title="מסך מלא (F11)">⛶</button>
+    <button id="btn-settings">הגדרות מצלמות</button>
+  </header>
+
+  <main id="grid"></main>
+
+  <!-- Settings dialog -->
+  <dialog id="settings">
+    <form method="dialog" class="dialog-head">
+      <h2>מצלמות</h2>
+      <button value="close" class="close">✕</button>
+    </form>
+
+    <div class="settings-body">
+      <aside>
+        <ul id="cam-list"></ul>
+        <div class="add-buttons">
+          <button data-add="reolink">+ ריולינק (NVR / מצלמה)</button>
+          <button data-add="xiaomi">+ שיומי</button>
+          <button data-add="rtsp">+ כתובת RTSP</button>
+          <button data-add="remote">+ מצלמה מאתר מרוחק</button>
+        </div>
+        <div class="links">
+          <a href="#" id="open-log">יומן חיבורים</a>
+        </div>
+      </aside>
+
+      <section id="cam-editor">
+        <p class="hint">בחר מצלמה מהרשימה או הוסף מצלמה חדשה.</p>
+      </section>
+    </div>
+
+    <div class="dialog-foot">
+      <span id="save-status"></span>
+      <button id="btn-save" class="primary">שמור והתחבר מחדש</button>
+    </div>
+  </dialog>
+
+  <!-- Xiaomi login dialog -->
+  <dialog id="xiaomi-dialog">
+    <form method="dialog" class="dialog-head">
+      <h2>חיבור לחשבון שיומי</h2>
+      <button value="close" class="close">✕</button>
+    </form>
+    <div class="xiaomi-body">
+      <form id="xi-login" class="row">
+        <input name="username" placeholder="אימייל / טלפון / מזהה Xiaomi" required dir="ltr">
+        <input name="password" type="password" placeholder="סיסמה" required dir="ltr">
+        <button>התחבר</button>
+      </form>
+      <form id="xi-captcha" class="row" hidden>
+        <img id="xi-captcha-img" alt="captcha">
+        <input name="captcha" placeholder="הקוד מהתמונה" required dir="ltr">
+        <button>שלח</button>
+      </form>
+      <form id="xi-verify" class="row" hidden>
+        <label id="xi-verify-label"></label>
+        <input name="verify" placeholder="קוד אימות" required dir="ltr">
+        <button>שלח</button>
+      </form>
+      <form id="xi-devices" class="row">
+        <select name="id" id="xi-users" required></select>
+        <select name="region" required>
+          <option value="de">אירופה (de)</option>
+          <option value="cn">סין (cn)</option>
+          <option value="i2">הודו (i2)</option>
+          <option value="ru">רוסיה (ru)</option>
+          <option value="sg">סינגפור (sg)</option>
+          <option value="us">ארה"ב (us)</option>
+        </select>
+        <button>טען מצלמות</button>
+      </form>
+      <p id="xi-status" class="hint"></p>
+      <ul id="xi-list" class="xi-list"></ul>
+    </div>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

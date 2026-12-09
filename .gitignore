@@ -1,0 +1,9 @@
+node_modules/
+dist/
+bin/
+*.log
+# Never commit local camera settings or credentials
+config.json
+go2rtc*.yaml
+!site-server/go2rtc.example.yaml
+.env

@@ -1,0 +1,29 @@
+# go2rtc for a remote site (for example the site of the Xiaomi camera).
+# Run on an always-on computer at that site:  go2rtc.exe -c go2rtc.yaml
+# Copy this file to go2rtc.yaml and fill it in. Do not commit the filled-in file.
+
+api:
+  listen: ":1984"          # web UI + API (Xiaomi login, pan/tilt commands)
+  username: "viewer"       # choose your own; leave both empty only on a fully private network
+  password: "change-me"
+
+rtsp:
+  listen: ":8554"          # the desktop app pulls video from here
+  username: "viewer"
+  password: "change-me"
+
+webrtc:
+  listen: ""
+srtp:
+  listen: ""
+
+streams:
+  # Reolink NVR channels (low and high quality)
+  # nvr_ch1: rtsp://admin:PASSWORD@192.168.1.50:554/h264Preview_01_sub
+  # nvr_ch1_hd: rtsp://admin:PASSWORD@192.168.1.50:554/h264Preview_01_main
+
+  # Xiaomi: log in once in the web UI (http://localhost:1984 > Add > Xiaomi), then copy the camera URL here.
+  # Upper lens (pan/tilt) and lower lens of a dual camera:
+  # xiaomi_top: xiaomi://USERID:de@192.168.1.70?did=DID&model=MODEL&subtype=sd
+  # xiaomi_top_hd: xiaomi://USERID:de@192.168.1.70?did=DID&model=MODEL&subtype=hd
+  # xiaomi_bottom: xiaomi://USERID:de@192.168.1.70?did=DID&model=MODEL&subtype=sd&channel=2
