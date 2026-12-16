@@ -31,7 +31,8 @@
         "from": "bin/",
         "to": "bin/",
         "filter": [
-          "go2rtc*"
+          "go2rtc*",
+          "bairelay*"
         ]
       },
       {

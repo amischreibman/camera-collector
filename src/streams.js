@@ -5,7 +5,10 @@
 //   <id>     - low resolution stream, used in the grid
 //   <id>_hd  - high resolution stream, used when a tile is maximized
 
-const CAMERA_TYPES = ['reolink', 'rtsp', 'xiaomi', 'remote'];
+const CAMERA_TYPES = ['reolink', 'reolink-battery', 'rtsp', 'xiaomi', 'remote'];
+
+// Local RTSP port of the bundled bairelay (Reolink battery cameras)
+const BAIRELAY_PORT = 11985;
 
 function enc(value) {
   return encodeURIComponent(value || '');
@@ -55,6 +58,12 @@ function sourcesFor(cam) {
   switch (cam.type) {
     case 'reolink':
       return { sd: reolinkUrl(cam, 'sub'), hd: reolinkUrl(cam, 'main') };
+    case 'reolink-battery':
+      // Served by the local bairelay under the camera id
+      return {
+        sd: `rtsp://127.0.0.1:${BAIRELAY_PORT}/${cam.id}/sub`,
+        hd: `rtsp://127.0.0.1:${BAIRELAY_PORT}/${cam.id}/main`,
+      };
     case 'rtsp':
       return { sd: cam.url, hd: cam.urlHd || cam.url };
     case 'xiaomi':
@@ -88,6 +97,8 @@ function isComplete(cam) {
   switch (cam.type) {
     case 'reolink':
       return Boolean(cam.host);
+    case 'reolink-battery':
+      return Boolean((cam.uid || cam.host) && cam.password);
     case 'rtsp':
       return Boolean(cam.url);
     case 'xiaomi':
@@ -111,4 +122,4 @@ function buildGo2rtcConfig(cameras, apiPort) {
   };
 }
 
-module.exports = { CAMERA_TYPES, buildStreams, buildGo2rtcConfig, sourcesFor, isComplete };
+module.exports = { CAMERA_TYPES, BAIRELAY_PORT, buildStreams, buildGo2rtcConfig, sourcesFor, isComplete };

@@ -80,3 +80,28 @@ test('xiaomi camera in another network connects through the CS2 servers', () => 
   assert.match(streams.x, /p2p=server/);
   assert.match(streams.x_hd, /p2p=server/);
 });
+
+test('reolink battery camera reads from the local bairelay', () => {
+  const { sourcesFor, isComplete, BAIRELAY_PORT } = require('../src/streams');
+  const cam = { id: 'camabc', type: 'reolink-battery', uid: 'UID1', password: 'p' };
+  assert.ok(isComplete(cam));
+  assert.ok(!isComplete({ ...cam, password: '' }));
+  assert.deepStrictEqual(sourcesFor(cam), {
+    sd: `rtsp://127.0.0.1:${BAIRELAY_PORT}/camabc/sub`,
+    hd: `rtsp://127.0.0.1:${BAIRELAY_PORT}/camabc/main`,
+  });
+});
+
+test('bairelay config uses the uid, escapes the password and listens on localhost only', () => {
+  const { buildBairelayConfig } = require('../src/bairelay');
+  const toml = buildBairelayConfig([
+    { id: 'camabc', type: 'reolink-battery', uid: ' UID1 ', password: 'a"b\\c' },
+    { id: 'camxyz', type: 'reolink', host: '1.2.3.4' },
+  ]);
+  assert.match(toml, /bind = "127\.0\.0\.1"/);
+  assert.match(toml, /name = "camabc"/);
+  assert.match(toml, /uid = "UID1"/);
+  assert.match(toml, /password = "a\\"b\\\\c"/);
+  assert.match(toml, /idle_disconnect = true/);
+  assert.doesNotMatch(toml, /camxyz/);
+});
