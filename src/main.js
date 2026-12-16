@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { Go2rtc } = require('./go2rtc');
 const { ptzRequest } = require('./ptz');
+const { reolinkChannels } = require('./reolink');
 
 const API_PORT = 11984;
 const dataDir = app.getPath('userData');
@@ -145,6 +146,9 @@ function registerIpc() {
     const data = JSON.parse(res.body);
     return data.sources || [];
   });
+
+  // Lists the NVR channels and which of them have a camera connected
+  ipcMain.handle('reolink:channels', (_e, args) => reolinkChannels(args));
 
   ipcMain.handle('openLog', () => shell.openPath(logFile));
   ipcMain.handle('openDataDir', () => shell.openPath(dataDir));

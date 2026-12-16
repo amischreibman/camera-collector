@@ -293,7 +293,7 @@ const FIELDS = {
     ['name', 'שם', 'text'],
     ['host', 'כתובת ה-NVR / המצלמה (IP או שם)', 'text', { ltr: true, placeholder: '192.168.1.50' }],
     ['port', 'פורט RTSP', 'number', { placeholder: '554' }],
-    ['channel', 'ערוץ ב-NVR (1-16). למצלמה בודדת: 1', 'number', { placeholder: '1' }],
+    ['channel', 'ערוץ ב-NVR (מספר אחד, הערוץ הראשון הוא 1). למצלמה בודדת: 1', 'number', { placeholder: '1' }],
     ['username', 'שם משתמש', 'text', { ltr: true, placeholder: 'admin' }],
     ['password', 'סיסמה', 'password', { ltr: true }],
     ['pathPrefix', 'תחילית נתיב (מתקדם)', 'text', { ltr: true, placeholder: 'h264Preview' }],
@@ -405,6 +405,16 @@ function renderEditor() {
     box.appendChild(btn);
   }
 
+  if (cam.type === 'reolink') {
+    const btn = document.createElement('button');
+    btn.textContent = 'טען ערוצים פעילים מה-NVR';
+    btn.className = 'primary';
+    const status = document.createElement('p');
+    status.className = 'hint';
+    btn.addEventListener('click', () => loadReolinkChannels(cam, status));
+    box.append(btn, status);
+  }
+
   for (const [key, label, type, extra = {}] of FIELDS[cam.type]) {
     const row = document.createElement('label');
     row.className = type === 'checkbox' ? 'field check' : 'field';
@@ -439,7 +449,7 @@ function renderEditor() {
   }
 
   const help = {
-    reolink: 'ב-NVR של ריולינק יש להפעיל RTSP: הגדרות ← רשת ← שירותי רשת ← RTSP. כל ערוץ ב-NVR הוא מצלמה נפרדת באפליקציה.',
+    reolink: 'ב-NVR של ריולינק יש להפעיל RTSP: הגדרות ← רשת ← שירותי רשת ← RTSP. כל ערוץ ב-NVR הוא מצלמה נפרדת באפליקציה. ערוץ ריק לא יציג תמונה, לכן כדאי להשתמש בכפתור "טען ערוצים פעילים" אחרי מילוי הכתובת והסיסמה.',
     xiaomi: 'אם המצלמה בבית אחר, סמן "ברשת אחרת": החיבור יעבור דרך השרתים של שיומי, כמו באפליקציית Mi Home. למצלמה כפולה הוסף שתי מצלמות: עדשה 1 עם הזזה, ועדשה 2 בלי.',
     rtsp: 'לכל מצלמה שתומכת ב-RTSP. בדוק את הכתובת המדויקת במדריך של המצלמה.',
     remote: 'מצלמה שמחוברת ל-go2rtc שרץ באתר אחר (למשל דרך Tailscale). ראה הוראות ב-README.',
@@ -448,6 +458,51 @@ function renderEditor() {
   p.className = 'hint';
   p.textContent = help;
   box.appendChild(p);
+}
+
+// Asks the NVR which channels have a camera, points this entry at the first one
+// and adds an entry (same NVR and login) for every other connected channel
+async function loadReolinkChannels(cam, status) {
+  if (!cam.host) {
+    status.textContent = 'קודם יש למלא את כתובת ה-NVR, שם המשתמש והסיסמה.';
+    return;
+  }
+  status.textContent = 'בודק ערוצים ב-NVR…';
+  try {
+    const channels = await window.api.reolinkChannels({
+      host: cam.host,
+      username: cam.username,
+      password: cam.password,
+    });
+    const online = channels.filter((c) => c.online);
+    if (!online.length) {
+      status.textContent = 'ה-NVR לא מדווח על אף מצלמה מחוברת.';
+      return;
+    }
+    const sameNvr = (c) => c.type === 'reolink' && c.host === cam.host;
+    const used = new Set(draft.filter((c) => sameNvr(c) && c !== cam).map((c) => Number(c.channel)));
+    const free = online.filter((c) => !used.has(c.channel));
+    let added = 0;
+    if (!online.some((c) => c.channel === Number(cam.channel)) && free.length) {
+      const first = free.shift();
+      cam.channel = first.channel;
+      cam.name = first.name || cam.name;
+    }
+    for (const ch of free) {
+      if (ch.channel === Number(cam.channel)) continue;
+      const { id, name, channel, ...rest } = cam;
+      draft.push({ ...rest, id: newId(), name: ch.name || `ערוץ ${ch.channel}`, channel: ch.channel });
+      added += 1;
+    }
+    renderCamList();
+    renderEditor();
+    const list = online.map((c) => `${c.channel} (${c.name || 'ללא שם'})`).join(', ');
+    const msg = `ערוצים מחוברים: ${list}. נוספו ${added} מצלמות. לחץ "שמור והתחבר מחדש".`;
+    const box = $('#cam-editor .hint');
+    if (box) box.textContent = msg;
+  } catch (err) {
+    status.textContent = cleanError(err);
+  }
 }
 
 document.querySelectorAll('[data-add]').forEach((btn) => {
