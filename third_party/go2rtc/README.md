@@ -15,6 +15,9 @@ in the `xiaomi://` URL, and used automatically when the camera does not answer i
 
 `go2rtc-xiaomi-shared.patch` lists the cameras in homes that other Mi Home users shared with the account (family
 sharing: they are not in `device_list_page`), and takes the CS2 servers of the camera's region from the `init_string`
-of `miss_get_vendor` (decoded like `PPPP_DecodeString`), instead of the EU servers only.
+of `miss_get_vendor` (decoded like `PPPP_DecodeString`), instead of the EU servers only. When the home router is
+behind the provider's NAT (UPnP reports a private / 100.64.0.0/10 WAN address), it opens the UDP port on the router
+with UPnP and gives the CS2 servers the router's WAN address, so a camera in another home of the same provider
+connects through the provider's network. go2rtc.exe needs an inbound UDP allow rule in Windows Firewall for this.
 
 `src/renderer/vendor/video-rtc.js` is go2rtc's browser player (same license).

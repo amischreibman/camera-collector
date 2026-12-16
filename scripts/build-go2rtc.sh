@@ -2,7 +2,7 @@
 # Builds go2rtc (official v1.9.14 sources) + three patches:
 #   go2rtc-xiaomi-control.patch - Xiaomi pan/tilt commands
 #   go2rtc-xiaomi-remote.patch  - Xiaomi cameras in another network (through the CS2 servers, like Mi Home)
-#   go2rtc-xiaomi-shared.patch  - cameras in homes shared with the account, CS2 servers of the camera region
+#   go2rtc-xiaomi-shared.patch  - shared-home cameras, region CS2 servers, direct path behind the provider NAT (UPnP)
 # Output: bin/go2rtc.exe (Windows x64) and bin/go2rtc for the current OS when GOOS is not set.
 # Requires git and Go 1.24+.
 #   bash scripts/build-go2rtc.sh            -> Windows x64 (default)

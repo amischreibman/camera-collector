@@ -129,3 +129,211 @@ index fc8c35d..dbd553c 100644
 +	}
 +	return strings.Join(servers, ",")
 +}
+diff --git a/pkg/xiaomi/miss/cs2/server.go b/pkg/xiaomi/miss/cs2/server.go
+index 1d3cd54..a576877 100644
+--- a/pkg/xiaomi/miss/cs2/server.go
++++ b/pkg/xiaomi/miss/cs2/server.go
+@@ -113,6 +113,14 @@ func serverHandshake(uid string, servers []string) (net.Conn, error) {
+ 		_ = probe.Close()
+ 	}
+ 
++	// Behind the provider's NAT give the router's WAN address instead of the LAN one:
++	// a camera in another home of the same provider reaches us through the provider's network.
++	if addr, unmap, ok := providerAddress(local.IP, local.Port); ok {
++		defer unmap()
++		logf("cs2: router behind the provider NAT, camera can reach us at %s", addr)
++		local = addr
++	}
++
+ 	req := packet(msgP2PReq, append(did, marshalAddr(local)...))
+ 	punch := packet(msgPunchPkt, did)
+ 
+diff --git a/pkg/xiaomi/miss/cs2/upnp.go b/pkg/xiaomi/miss/cs2/upnp.go
+new file mode 100644
+index 0000000..aa5c6a2
+--- /dev/null
++++ b/pkg/xiaomi/miss/cs2/upnp.go
+@@ -0,0 +1,183 @@
++package cs2
++
++import (
++	"bytes"
++	"fmt"
++	"io"
++	"net"
++	"net/http"
++	"net/url"
++	"regexp"
++	"strings"
++	"time"
++)
++
++// Behind a carrier-grade NAT (the provider puts many homes behind one public IP) a camera of
++// another home of the same provider can only reach us through the provider's network.
++// upnpGateway asks the home router (UPnP IGD) for its WAN address and opens our UDP port there,
++// so the address we give the CS2 servers is one the camera can reach directly.
++
++type upnpGateway struct {
++	control string
++	service string
++}
++
++var reLocation = regexp.MustCompile(`(?i)\r\nlocation:\s*(\S+)`)
++
++// discoverGateways - all UPnP routers that answer in 2 seconds (a home can have a second router as access point)
++func discoverGateways(localIP net.IP) []*upnpGateway {
++	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: localIP})
++	if err != nil {
++		return nil
++	}
++	defer conn.Close()
++
++	services := []string{
++		"urn:schemas-upnp-org:service:WANIPConnection:1",
++		"urn:schemas-upnp-org:service:WANIPConnection:2",
++		"urn:schemas-upnp-org:service:WANPPPConnection:1",
++	}
++	ssdp := &net.UDPAddr{IP: net.IPv4(239, 255, 255, 250), Port: 1900}
++	for _, st := range services {
++		req := "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: " + st + "\r\n\r\n"
++		_, _ = conn.WriteToUDP([]byte(req), ssdp)
++	}
++
++	var gateways []*upnpGateway
++	seen := map[string]bool{}
++	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
++	buf := make([]byte, 2048)
++	for {
++		n, _, err := conn.ReadFromUDP(buf)
++		if err != nil {
++			return gateways
++		}
++		m := reLocation.FindSubmatch(buf[:n])
++		if m == nil || seen[string(m[1])] {
++			continue
++		}
++		seen[string(m[1])] = true
++		if gw := gatewayFromDescription(string(m[1]), services); gw != nil {
++			gateways = append(gateways, gw)
++		}
++	}
++}
++
++func gatewayFromDescription(location string, services []string) *upnpGateway {
++	client := http.Client{Timeout: 3 * time.Second}
++	res, err := client.Get(location)
++	if err != nil {
++		return nil
++	}
++	b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
++	_ = res.Body.Close()
++	desc := string(b)
++
++	base, err := url.Parse(location)
++	if err != nil {
++		return nil
++	}
++	for _, st := range services {
++		i := strings.Index(desc, "<serviceType>"+st+"</serviceType>")
++		if i < 0 {
++			continue
++		}
++		rest := desc[i:]
++		j := strings.Index(rest, "<controlURL>")
++		k := strings.Index(rest, "</controlURL>")
++		if j < 0 || k < j {
++			continue
++		}
++		ref, err := url.Parse(strings.TrimSpace(rest[j+len("<controlURL>") : k]))
++		if err != nil {
++			continue
++		}
++		return &upnpGateway{control: base.ResolveReference(ref).String(), service: st}
++	}
++	return nil
++}
++
++func (g *upnpGateway) soap(action, args string) (string, error) {
++	body := `<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" ` +
++		`s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:` + action +
++		` xmlns:u="` + g.service + `">` + args + `</u:` + action + `></s:Body></s:Envelope>`
++	req, err := http.NewRequest("POST", g.control, bytes.NewBufferString(body))
++	if err != nil {
++		return "", err
++	}
++	req.Header.Set("Content-Type", `text/xml; charset="utf-8"`)
++	req.Header.Set("SOAPAction", `"`+g.service+`#`+action+`"`)
++	client := http.Client{Timeout: 3 * time.Second}
++	res, err := client.Do(req)
++	if err != nil {
++		return "", err
++	}
++	defer res.Body.Close()
++	b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<16))
++	if res.StatusCode != http.StatusOK {
++		return "", fmt.Errorf("cs2: upnp: %s: %s", action, res.Status)
++	}
++	return string(b), nil
++}
++
++func (g *upnpGateway) externalIP() net.IP {
++	res, err := g.soap("GetExternalIPAddress", "")
++	if err != nil {
++		return nil
++	}
++	i := strings.Index(res, "<NewExternalIPAddress>")
++	j := strings.Index(res, "</NewExternalIPAddress>")
++	if i < 0 || j < i {
++		return nil
++	}
++	return net.ParseIP(strings.TrimSpace(res[i+len("<NewExternalIPAddress>") : j])).To4()
++}
++
++func (g *upnpGateway) addPortMapping(port int, internal net.IP) error {
++	_, err := g.soap("AddPortMapping", fmt.Sprintf(
++		"<NewRemoteHost></NewRemoteHost><NewExternalPort>%d</NewExternalPort><NewProtocol>UDP</NewProtocol>"+
++			"<NewInternalPort>%d</NewInternalPort><NewInternalClient>%s</NewInternalClient><NewEnabled>1</NewEnabled>"+
++			"<NewPortMappingDescription>go2rtc xiaomi</NewPortMappingDescription><NewLeaseDuration>120</NewLeaseDuration>",
++		port, port, internal,
++	))
++	return err
++}
++
++func (g *upnpGateway) deletePortMapping(port int) {
++	_, _ = g.soap("DeletePortMapping", fmt.Sprintf(
++		"<NewRemoteHost></NewRemoteHost><NewExternalPort>%d</NewExternalPort><NewProtocol>UDP</NewProtocol>", port,
++	))
++}
++
++// isProviderNAT - the router's WAN address is not a public one (RFC 1918 or RFC 6598 shared space)
++func isProviderNAT(ip net.IP) bool {
++	if ip == nil {
++		return false
++	}
++	if ip.IsPrivate() {
++		return true
++	}
++	_, cgnat, _ := net.ParseCIDR("100.64.0.0/10")
++	return cgnat.Contains(ip)
++}
++
++// providerAddress returns the router's WAN address with our UDP port opened on it, when the router
++// is behind the provider's NAT. close removes the port mapping. ok is false when not needed or not possible.
++func providerAddress(localIP net.IP, port int) (addr *net.UDPAddr, close func(), ok bool) {
++	if localIP == nil || !localIP.IsPrivate() {
++		return nil, nil, false
++	}
++	lan := &net.IPNet{IP: localIP.Mask(net.CIDRMask(24, 32)), Mask: net.CIDRMask(24, 32)}
++	for _, gw := range discoverGateways(localIP) {
++		wan := gw.externalIP()
++		// skip a second router that only serves as access point inside our LAN
++		if !isProviderNAT(wan) || lan.Contains(wan) {
++			continue
++		}
++		if err := gw.addPortMapping(port, localIP); err != nil {
++			continue
++		}
++		return &net.UDPAddr{IP: wan, Port: port}, func() { gw.deletePortMapping(port) }, true
++	}
++	return nil, nil, false
++}
