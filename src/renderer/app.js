@@ -18,6 +18,19 @@ const LAYOUTS = {
   },
   '2x3': { label: '6', cols: 3, rows: 2, areas: grid(2, 3) },
   '3x3': { label: '9', cols: 3, rows: 3, areas: grid(3, 3) },
+  // Portrait layouts for a vertical (rotated) monitor
+  'v2': { label: '2 לאורך', vertical: true, cols: 1, rows: 2, areas: grid(2, 1) },
+  'v3': { label: '3 לאורך', vertical: true, cols: 1, rows: 3, areas: grid(3, 1) },
+  'v1+2': {
+    label: '1+2 לאורך', vertical: true, cols: 2, rows: 3,
+    areas: [[1, 1, 2, 2], [3, 1, 1, 1], [3, 2, 1, 1]],
+  },
+  'v1+4': {
+    label: '1+4 לאורך', vertical: true, cols: 2, rows: 4,
+    areas: [[1, 1, 2, 2], [3, 1, 1, 1], [3, 2, 1, 1], [4, 1, 1, 1], [4, 2, 1, 1]],
+  },
+  'v4': { label: '4 לאורך', vertical: true, cols: 1, rows: 4, areas: grid(4, 1) },
+  'v2x3': { label: '6 לאורך', vertical: true, cols: 2, rows: 3, areas: grid(3, 2) },
 };
 
 // Areas are [row, col, rowSpan, colSpan]
@@ -64,7 +77,16 @@ function showError(message) {
 function renderToolbar() {
   const box = $('#layouts');
   box.innerHTML = '';
+  let wasVertical = false;
   for (const [key, layout] of Object.entries(LAYOUTS)) {
+    if (layout.vertical && !wasVertical) {
+      // Visual separator before the portrait layouts
+      const sep = document.createElement('span');
+      sep.className = 'layout-sep';
+      sep.title = 'תצוגות למסך לאורך';
+      box.appendChild(sep);
+    }
+    wasVertical = Boolean(layout.vertical);
     const btn = document.createElement('button');
     btn.className = 'layout-btn' + (key === state.config.layout ? ' active' : '');
     btn.title = `תצוגה: ${layout.label}`;
@@ -83,7 +105,7 @@ function renderToolbar() {
 // Small preview of the layout shape
 function layoutIcon(layout) {
   const icon = document.createElement('span');
-  icon.className = 'layout-icon';
+  icon.className = layout.vertical ? 'layout-icon vertical' : 'layout-icon';
   icon.style.gridTemplateColumns = `repeat(${layout.cols}, 1fr)`;
   icon.style.gridTemplateRows = `repeat(${layout.rows}, 1fr)`;
   for (const [r, c, rs, cs] of layout.areas) {
