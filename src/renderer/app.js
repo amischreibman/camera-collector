@@ -4,36 +4,89 @@ import './player.js';
 // Layouts: CSS grid template + list of slot areas
 // ---------------------------------------------------------------------------
 
+// Areas are [row, col, rowSpan, colSpan]. Only layouts with exactly as many tiles as
+// there are cameras are offered. "vertical" layouts are meant for a portrait monitor.
 const LAYOUTS = {
-  '1': { label: '1', cols: 1, rows: 1, areas: [[1, 1, 1, 1]] },
-  '1x2': { label: '2', cols: 2, rows: 1, areas: [[1, 1, 1, 1], [1, 2, 1, 1]] },
-  '2x2': { label: '4', cols: 2, rows: 2, areas: grid(2, 2) },
-  '1+3': {
-    label: '1+3', cols: 3, rows: 3,
-    areas: [[1, 1, 2, 3], [3, 1, 1, 1], [3, 2, 1, 1], [3, 3, 1, 1]],
-  },
-  '1+5': {
-    label: '1+5', cols: 3, rows: 3,
-    areas: [[1, 1, 2, 2], [1, 3, 1, 1], [2, 3, 1, 1], [3, 1, 1, 1], [3, 2, 1, 1], [3, 3, 1, 1]],
-  },
-  '2x3': { label: '6', cols: 3, rows: 2, areas: grid(2, 3) },
-  '3x3': { label: '9', cols: 3, rows: 3, areas: grid(3, 3) },
-  // Portrait layouts for a vertical (rotated) monitor
-  'v2': { label: '2 לאורך', vertical: true, cols: 1, rows: 2, areas: grid(2, 1) },
-  'v3': { label: '3 לאורך', vertical: true, cols: 1, rows: 3, areas: grid(3, 1) },
-  'v1+2': {
-    label: '1+2 לאורך', vertical: true, cols: 2, rows: 3,
-    areas: [[1, 1, 2, 2], [3, 1, 1, 1], [3, 2, 1, 1]],
+  '1': { cols: 1, rows: 1, areas: [[1, 1, 1, 1]] },
+
+  '1x2': { cols: 2, rows: 1, areas: grid(1, 2) },
+  'v2': { vertical: true, cols: 1, rows: 2, areas: grid(2, 1) },
+
+  '1x3': { cols: 3, rows: 1, areas: grid(1, 3) },
+  '1+2': { cols: 2, rows: 2, areas: [[1, 1, 2, 1], [1, 2, 1, 1], [2, 2, 1, 1]] },
+  '2+1': { cols: 2, rows: 2, areas: [[1, 1, 1, 1], [1, 2, 1, 1], [2, 1, 1, 2]] },
+  'v3': { vertical: true, cols: 1, rows: 3, areas: grid(3, 1) },
+  'v1+2': { vertical: true, cols: 2, rows: 3, areas: [[1, 1, 2, 2], [3, 1, 1, 1], [3, 2, 1, 1]] },
+
+  '2x2': { cols: 2, rows: 2, areas: grid(2, 2) },
+  '1+3': { cols: 3, rows: 3, areas: [[1, 1, 2, 3], [3, 1, 1, 1], [3, 2, 1, 1], [3, 3, 1, 1]] },
+  '1+3s': { cols: 3, rows: 3, areas: [[1, 1, 3, 2], [1, 3, 1, 1], [2, 3, 1, 1], [3, 3, 1, 1]] },
+  'v4': { vertical: true, cols: 1, rows: 4, areas: grid(4, 1) },
+  'v2x2': { vertical: true, cols: 2, rows: 2, areas: grid(2, 2) },
+  'v1+3': { vertical: true, cols: 3, rows: 4, areas: [[1, 1, 3, 3], [4, 1, 1, 1], [4, 2, 1, 1], [4, 3, 1, 1]] },
+
+  '1+4': { cols: 4, rows: 2, areas: [[1, 1, 2, 2], [1, 3, 1, 1], [1, 4, 1, 1], [2, 3, 1, 1], [2, 4, 1, 1]] },
+  '2+3': {
+    cols: 6, rows: 2,
+    areas: [[1, 1, 1, 3], [1, 4, 1, 3], [2, 1, 1, 2], [2, 3, 1, 2], [2, 5, 1, 2]],
   },
   'v1+4': {
-    label: '1+4 לאורך', vertical: true, cols: 2, rows: 4,
+    vertical: true, cols: 2, rows: 4,
     areas: [[1, 1, 2, 2], [3, 1, 1, 1], [3, 2, 1, 1], [4, 1, 1, 1], [4, 2, 1, 1]],
   },
-  'v4': { label: '4 לאורך', vertical: true, cols: 1, rows: 4, areas: grid(4, 1) },
-  'v2x3': { label: '6 לאורך', vertical: true, cols: 2, rows: 3, areas: grid(3, 2) },
+  'v5': { vertical: true, cols: 1, rows: 5, areas: grid(5, 1) },
+
+  '2x3': { cols: 3, rows: 2, areas: grid(2, 3) },
+  '1+5': {
+    cols: 3, rows: 3,
+    areas: [[1, 1, 2, 2], [1, 3, 1, 1], [2, 3, 1, 1], [3, 1, 1, 1], [3, 2, 1, 1], [3, 3, 1, 1]],
+  },
+  'v2x3': { vertical: true, cols: 2, rows: 3, areas: grid(3, 2) },
+  'v1+5': {
+    vertical: true, cols: 2, rows: 5,
+    areas: [[1, 1, 2, 2], [3, 1, 1, 2], [4, 1, 1, 1], [4, 2, 1, 1], [5, 1, 1, 1], [5, 2, 1, 1]],
+  },
+
+  '3+4': {
+    cols: 12, rows: 2,
+    areas: [[1, 1, 1, 4], [1, 5, 1, 4], [1, 9, 1, 4], [2, 1, 1, 3], [2, 4, 1, 3], [2, 7, 1, 3], [2, 10, 1, 3]],
+  },
+  'v1+6': {
+    vertical: true, cols: 2, rows: 5,
+    areas: [[1, 1, 2, 2], [3, 1, 1, 1], [3, 2, 1, 1], [4, 1, 1, 1], [4, 2, 1, 1], [5, 1, 1, 1], [5, 2, 1, 1]],
+  },
+
+  '2x4': { cols: 4, rows: 2, areas: grid(2, 4) },
+  '1+7': {
+    cols: 4, rows: 4,
+    areas: [[1, 1, 3, 3], [1, 4, 1, 1], [2, 4, 1, 1], [3, 4, 1, 1], [4, 1, 1, 1], [4, 2, 1, 1], [4, 3, 1, 1], [4, 4, 1, 1]],
+  },
+  'v2x4': { vertical: true, cols: 2, rows: 4, areas: grid(4, 2) },
+
+  '3x3': { cols: 3, rows: 3, areas: grid(3, 3) },
+  'v1+8': {
+    vertical: true, cols: 2, rows: 6,
+    areas: [[1, 1, 2, 2], ...grid(4, 2).map(([r, c]) => [r + 2, c, 1, 1])],
+  },
 };
 
-// Areas are [row, col, rowSpan, colSpan]
+// Layouts that show exactly `count` cameras. Above 9 cameras a plain grid is generated.
+function layoutsFor(count) {
+  const n = Math.max(1, count);
+  const list = Object.keys(LAYOUTS).filter((key) => LAYOUTS[key].areas.length === n);
+  if (list.length) return list;
+  const cols = Math.ceil(Math.sqrt(n));
+  const rows = Math.ceil(n / cols);
+  const key = `grid${n}`;
+  LAYOUTS[key] = { cols, rows, areas: grid(rows, cols).slice(0, n) };
+  return [key];
+}
+
+function currentLayoutKey() {
+  const keys = layoutsFor(state.config.cameras.length);
+  return keys.includes(state.config.layout) ? state.config.layout : keys[0];
+}
+
 function grid(rows, cols) {
   const areas = [];
   for (let r = 1; r <= rows; r++) for (let c = 1; c <= cols; c++) areas.push([r, c, 1, 1]);
@@ -46,7 +99,7 @@ function grid(rows, cols) {
 
 const state = {
   port: 11984,
-  config: { cameras: [], layout: '2x2', slots: [] },
+  config: { cameras: [], layout: '2x2', slots: [], sizes: {} },
   maximized: null, // slot index shown alone in high quality
 };
 
@@ -61,7 +114,7 @@ function streamUrl(name) {
 }
 
 function saveView() {
-  window.api.saveView({ layout: state.config.layout, slots: state.config.slots });
+  window.api.saveView({ layout: state.config.layout, slots: state.config.slots, sizes: state.config.sizes });
 }
 
 function showError(message) {
@@ -78,7 +131,13 @@ function renderToolbar() {
   const box = $('#layouts');
   box.innerHTML = '';
   let wasVertical = false;
-  for (const [key, layout] of Object.entries(LAYOUTS)) {
+  const current = currentLayoutKey();
+  // Landscape layouts first, then the portrait ones
+  const keys = layoutsFor(state.config.cameras.length).sort(
+    (a, b) => Number(Boolean(LAYOUTS[a].vertical)) - Number(Boolean(LAYOUTS[b].vertical)),
+  );
+  for (const key of keys) {
+    const layout = LAYOUTS[key];
     if (layout.vertical && !wasVertical) {
       // Visual separator before the portrait layouts
       const sep = document.createElement('span');
@@ -88,15 +147,15 @@ function renderToolbar() {
     }
     wasVertical = Boolean(layout.vertical);
     const btn = document.createElement('button');
-    btn.className = 'layout-btn' + (key === state.config.layout ? ' active' : '');
-    btn.title = `תצוגה: ${layout.label}`;
+    btn.className = 'layout-btn' + (key === current ? ' active' : '');
+    btn.title = layout.vertical ? 'תצוגה למסך לאורך' : 'תצוגה';
     btn.appendChild(layoutIcon(layout));
     btn.addEventListener('click', () => {
       state.config.layout = key;
       state.maximized = null;
       saveView();
-      renderToolbar();
       renderGrid();
+      renderToolbar();
     });
     box.appendChild(btn);
   }
@@ -128,13 +187,28 @@ $('#btn-fullscreen').addEventListener('click', () => {
 function renderGrid() {
   const gridEl = $('#grid');
   gridEl.innerHTML = '';
-  const layout = LAYOUTS[state.config.layout] || LAYOUTS['2x2'];
+  const key = currentLayoutKey();
+  if (key !== state.config.layout) {
+    state.config.layout = key;
+    saveView();
+  }
+  const layout = LAYOUTS[key];
 
-  // Fill empty slots with cameras in order the first time
+  // Every camera gets a tile: empty, unknown or repeated slots take a camera not shown yet
   const slots = state.config.slots;
   const cams = state.config.cameras;
-  for (let i = 0; i < layout.areas.length; i++) {
-    if (slots[i] === undefined) slots[i] = cams[i] ? cams[i].id : null;
+  const n = layout.areas.length;
+  const seen = new Set();
+  for (let i = 0; i < n; i++) {
+    if (!camById(slots[i]) || seen.has(slots[i])) slots[i] = null;
+    else seen.add(slots[i]);
+  }
+  for (let i = 0; i < n; i++) {
+    if (slots[i]) continue;
+    const next = cams.find((c) => !seen.has(c.id));
+    if (!next) break;
+    slots[i] = next.id;
+    seen.add(next.id);
   }
 
   if (state.maximized !== null) {
@@ -144,9 +218,108 @@ function renderGrid() {
     return;
   }
 
-  gridEl.style.gridTemplateColumns = `repeat(${layout.cols}, 1fr)`;
-  gridEl.style.gridTemplateRows = `repeat(${layout.rows}, 1fr)`;
+  const size = trackSizes(key, layout);
+  gridEl.style.gridTemplateColumns = size.cols.map((f) => `minmax(0, ${f}fr)`).join(' ');
+  gridEl.style.gridTemplateRows = size.rows.map((f) => `minmax(0, ${f}fr)`).join(' ');
   layout.areas.forEach((area, i) => gridEl.appendChild(createTile(i, area, false)));
+  addSplitters(gridEl, key, layout);
+}
+
+// ---------------------------------------------------------------------------
+// Draggable dividers between tiles. Sizes are kept per layout as fr values.
+// ---------------------------------------------------------------------------
+
+function trackSizes(key, layout) {
+  const saved = (state.config.sizes || {})[key];
+  const ok = (list, len) => Array.isArray(list) && list.length === len && list.every((v) => v > 0);
+  return {
+    cols: saved && ok(saved.cols, layout.cols) ? saved.cols : Array(layout.cols).fill(1),
+    rows: saved && ok(saved.rows, layout.rows) ? saved.rows : Array(layout.rows).fill(1),
+  };
+}
+
+// Pixel sizes of the grid tracks as the browser laid them out
+function trackPixels(gridEl, axis) {
+  const value = getComputedStyle(gridEl)[axis === 'cols' ? 'gridTemplateColumns' : 'gridTemplateRows'];
+  return value.split(' ').map(parseFloat);
+}
+
+// True if a tile edge lies on the boundary after track `i` along an axis (so the line is visible)
+function boundaryUsed(layout, axis, i) {
+  return layout.areas.some(([r, c, rs, cs]) => (axis === 'cols' ? c + cs - 1 : r + rs - 1) === i);
+}
+
+function addSplitters(gridEl, key, layout) {
+  const handles = [];
+  for (const axis of ['cols', 'rows']) {
+    for (let i = 1; i < layout[axis]; i++) {
+      if (!boundaryUsed(layout, axis, i)) continue;
+      const h = document.createElement('div');
+      h.className = `splitter splitter-${axis}`;
+      h.title = 'גרור כדי לשנות גודל. לחיצה כפולה מאפסת.';
+      h.addEventListener('pointerdown', (ev) => startResize(ev, gridEl, key, layout, axis, i));
+      h.addEventListener('dblclick', () => {
+        state.config.sizes = { ...(state.config.sizes || {}) };
+        delete state.config.sizes[key];
+        saveView();
+        renderGrid();
+      });
+      handles.push({ h, axis, i });
+      gridEl.appendChild(h);
+    }
+  }
+  const place = () => {
+    const style = getComputedStyle(gridEl);
+    const pad = parseFloat(style.paddingLeft) || 0;
+    const gap = parseFloat(style.columnGap) || 0;
+    for (const { h, axis, i } of handles) {
+      const px = trackPixels(gridEl, axis);
+      const offset = pad + px.slice(0, i).reduce((a, b) => a + b, 0) + gap * (i - 1) + gap / 2;
+      if (axis === 'cols') h.style.left = `${offset}px`;
+      else h.style.top = `${offset}px`;
+    }
+  };
+  place();
+  if (gridEl._observer) gridEl._observer.disconnect();
+  gridEl._observer = new ResizeObserver(place);
+  gridEl._observer.observe(gridEl);
+  gridEl._placeSplitters = place;
+}
+
+function startResize(ev, gridEl, key, layout, axis, i) {
+  ev.preventDefault();
+  const handle = ev.currentTarget;
+  handle.setPointerCapture(ev.pointerId);
+  handle.classList.add('active');
+  const startPx = trackPixels(gridEl, axis);
+  const start = axis === 'cols' ? ev.clientX : ev.clientY;
+  const MIN = 80;
+  const prop = axis === 'cols' ? 'gridTemplateColumns' : 'gridTemplateRows';
+
+  const onMove = (e) => {
+    const delta = (axis === 'cols' ? e.clientX : e.clientY) - start;
+    const px = [...startPx];
+    const pair = px[i - 1] + px[i];
+    px[i - 1] = Math.min(Math.max(startPx[i - 1] + delta, MIN), pair - MIN);
+    px[i] = pair - px[i - 1];
+    // Store as fr relative to the average track, so the layout scales with the window
+    const avg = px.reduce((a, b) => a + b, 0) / px.length;
+    const fr = px.map((v) => Math.round((v / avg) * 1000) / 1000);
+    state.config.sizes = { ...(state.config.sizes || {}) };
+    state.config.sizes[key] = { ...trackSizes(key, layout), [axis]: fr };
+    gridEl.style[prop] = fr.map((f) => `minmax(0, ${f}fr)`).join(' ');
+    if (gridEl._placeSplitters) gridEl._placeSplitters();
+  };
+  const onUp = () => {
+    handle.classList.remove('active');
+    handle.removeEventListener('pointermove', onMove);
+    handle.removeEventListener('pointerup', onUp);
+    handle.removeEventListener('pointercancel', onUp);
+    saveView();
+  };
+  handle.addEventListener('pointermove', onMove);
+  handle.addEventListener('pointerup', onUp);
+  handle.addEventListener('pointercancel', onUp);
 }
 
 function createTile(slotIndex, [r, c, rs, cs], hd) {
@@ -569,6 +742,7 @@ $('#btn-save').addEventListener('click', async () => {
   status.textContent = res.error ? 'נשמר, אבל השרת לא עלה. ראה יומן.' : 'נשמר';
   $('#settings').close();
   renderGrid();
+  renderToolbar();
 });
 
 // ---------------------------------------------------------------------------
@@ -663,9 +837,9 @@ async function init() {
   state.port = status.port;
   showError(status.error ? `שגיאה בהפעלת שרת הווידאו: ${status.error}` : '');
   state.config = await window.api.getConfig();
-  if (!LAYOUTS[state.config.layout]) state.config.layout = '2x2';
-  renderToolbar();
+  state.config.sizes = state.config.sizes || {};
   renderGrid();
+  renderToolbar();
   if (!state.config.cameras.length) openSettings();
 }
 

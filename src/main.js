@@ -108,6 +108,7 @@ function registerIpc() {
     const config = loadConfig();
     config.layout = view.layout;
     config.slots = view.slots;
+    if (view.sizes) config.sizes = view.sizes;
     saveConfig(config);
   });
 
