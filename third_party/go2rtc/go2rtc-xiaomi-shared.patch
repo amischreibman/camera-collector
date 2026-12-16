@@ -1,0 +1,131 @@
+diff --git a/internal/xiaomi/xiaomi.go b/internal/xiaomi/xiaomi.go
+index fc8c35d..dbd553c 100644
+--- a/internal/xiaomi/xiaomi.go
++++ b/internal/xiaomi/xiaomi.go
+@@ -6,6 +6,7 @@ import (
+ 	"errors"
+ 	"fmt"
+ 	"io"
++	"net"
+ 	"net/http"
+ 	"net/url"
+ 	"strconv"
+@@ -655,7 +656,8 @@ func getMissURL(url *url.URL) (string, error) {
+ 		Vendor struct {
+ 			ID     byte `json:"vendor"`
+ 			Params struct {
+-				UID string `json:"p2p_id"`
++				UID        string `json:"p2p_id"`
++				InitString string `json:"init_string"`
+ 			} `json:"vendor_params"`
+ 		} `json:"vendor"`
+ 		PublicKey string `json:"public_key"`
+@@ -676,6 +678,13 @@ func getMissURL(url *url.URL) (string, error) {
+ 		query.Set("uid", v.Vendor.Params.UID)
+ 	}
+ 
++	// The CS2 servers of the camera's region (sg, de, ...) are in the cloud's init string
++	if query.Get("servers") == "" {
++		if servers := decodeInitString(v.Vendor.Params.InitString); servers != "" {
++			query.Set("servers", servers)
++		}
++	}
++
+ 	url.RawQuery = query.Encode()
+ 	return url.String(), nil
+ }
+@@ -740,6 +749,10 @@ func apiDeviceList(w http.ResponseWriter, r *http.Request) {
+ 			return err
+ 		}
+ 
++		// Devices in homes that other users shared with this account (Mi Home "family" sharing)
++		// are not in device_list_page, so they are read home by home.
++		v.List = append(v.List, getSharedHomeDevices(user, region)...)
++
+ 		var items []*api.Source
+ 
+ 		for _, device := range v.List {
+@@ -762,6 +775,45 @@ func apiDeviceList(w http.ResponseWriter, r *http.Request) {
+ 	}
+ }
+ 
++// getSharedHomeDevices returns the devices in the homes that other users shared with this account.
++// Errors are skipped: the account's own devices are still listed.
++func getSharedHomeDevices(user, region string) []*Device {
++	res, err := cloudRequest(user, region, "/v2/homeroom/gethome",
++		`{"fetch_share":true,"fetch_share_dev":true,"limit":300,"app_ver":7}`)
++	if err != nil {
++		return nil
++	}
++	var homes struct {
++		Shared []struct {
++			ID  json.Number `json:"id"`
++			UID json.Number `json:"uid"`
++		} `json:"share_home_list"`
++	}
++	if err = json.Unmarshal(res, &homes); err != nil {
++		return nil
++	}
++
++	var devices []*Device
++	for _, home := range homes.Shared {
++		params := fmt.Sprintf(
++			`{"home_owner":%s,"home_id":%s,"limit":300,"get_split_device":true,"support_smart_home":true}`,
++			home.UID, home.ID,
++		)
++		res, err = cloudRequest(user, region, "/v2/home/home_device_list", params)
++		if err != nil {
++			continue
++		}
++		var v struct {
++			List []*Device `json:"device_info"`
++		}
++		if err = json.Unmarshal(res, &v); err != nil {
++			continue
++		}
++		devices = append(devices, v.List...)
++	}
++	return devices
++}
++
+ type Device struct {
+ 	Did   string `json:"did"`
+ 	Name  string `json:"name"`
+@@ -835,3 +887,37 @@ func GetBaseURL(region string) string {
+ 	}
+ 	return "https://api.io.mi.com/app"
+ }
++
++// decodeInitString decodes a CS2 (PPPP) init string to its server list,
++// like "8.222.236.46,47.245.109.243,8.222.237.95". Local addresses are dropped.
++// Algorithm of PPPP_DecodeString (github.com/nosoop/pppp_api, gitlab.com/bettse/pppp_decodestring).
++func decodeInitString(s string) string {
++	table := []byte{
++		0x49, 0x59, 0x43, 0x3d, 0xb5, 0xbf, 0x6d, 0xa3, 0x47, 0x53, 0x4f, 0x61, 0x65, 0xe3, 0x71, 0xe9,
++		0x67, 0x7f, 0x02, 0x03, 0x0b, 0xad, 0xb3, 0x89, 0x2b, 0x2f, 0x35, 0xc1, 0x6b, 0x8b, 0x95, 0x97,
++		0x11, 0xe5, 0xa7, 0x0d, 0xef, 0xf1, 0x05, 0x07, 0x83, 0xfb, 0x9d, 0x3b, 0xc5, 0xc7, 0x13, 0x17,
++		0x1d, 0x1f, 0x25, 0x29, 0xd3, 0xdf,
++	}
++	if i := strings.IndexByte(s, ':'); i >= 0 {
++		s = s[:i]
++	}
++	out := make([]byte, 0, len(s)/2)
++	for i := 0; i+1 < len(s); i += 2 {
++		if s[i] < 'A' || s[i] > 'P' || s[i+1] < 'A' || s[i+1] > 'P' {
++			return ""
++		}
++		b := byte(57)
++		for _, x := range out {
++			b ^= x
++		}
++		v := (s[i]-'A')<<4 + (s[i+1] - 'A')
++		out = append(out, b^table[(i/2)%len(table)]^v)
++	}
++	var servers []string
++	for _, ip := range strings.Split(string(out), ",") {
++		if addr := net.ParseIP(strings.TrimSpace(ip)); addr != nil && !addr.IsLoopback() && !addr.IsPrivate() {
++			servers = append(servers, addr.String())
++		}
++	}
++	return strings.Join(servers, ",")
++}

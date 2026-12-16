@@ -13,4 +13,8 @@ punching), as the Mi Home app does. `pkg/xiaomi/miss/cs2/server.go` comes from
 [xiaomi-pc-view](https://github.com/genosajd/xiaomi-pc-view) (MIT, see `LICENSE.xiaomi-pc-view`). Enabled with `p2p=server`
 in the `xiaomi://` URL, and used automatically when the camera does not answer in the LAN.
 
+`go2rtc-xiaomi-shared.patch` lists the cameras in homes that other Mi Home users shared with the account (family
+sharing: they are not in `device_list_page`), and takes the CS2 servers of the camera's region from the `init_string`
+of `miss_get_vendor` (decoded like `PPPP_DecodeString`), instead of the EU servers only.
+
 `src/renderer/vendor/video-rtc.js` is go2rtc's browser player (same license).

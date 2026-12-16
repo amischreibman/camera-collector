@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Builds go2rtc (official v1.9.14 sources) + two patches:
+# Builds go2rtc (official v1.9.14 sources) + three patches:
 #   go2rtc-xiaomi-control.patch - Xiaomi pan/tilt commands
 #   go2rtc-xiaomi-remote.patch  - Xiaomi cameras in another network (through the CS2 servers, like Mi Home)
+#   go2rtc-xiaomi-shared.patch  - cameras in homes shared with the account, CS2 servers of the camera region
 # Output: bin/go2rtc.exe (Windows x64) and bin/go2rtc for the current OS when GOOS is not set.
 # Requires git and Go 1.24+.
 #   bash scripts/build-go2rtc.sh            -> Windows x64 (default)
@@ -10,7 +11,7 @@ set -euo pipefail
 
 GO2RTC_VERSION="1.9.14"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PATCHES="$ROOT/third_party/go2rtc/go2rtc-xiaomi-control.patch $ROOT/third_party/go2rtc/go2rtc-xiaomi-remote.patch"
+PATCHES="$ROOT/third_party/go2rtc/go2rtc-xiaomi-control.patch $ROOT/third_party/go2rtc/go2rtc-xiaomi-remote.patch $ROOT/third_party/go2rtc/go2rtc-xiaomi-shared.patch"
 OUT="$ROOT/bin"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
