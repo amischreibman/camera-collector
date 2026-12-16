@@ -15,6 +15,11 @@ trap 'rm -rf "$tmp"' EXIT
 
 curl -fsSL -o "$tmp/bairelay.zip" "$URL"
 echo "${SHA256}  $tmp/bairelay.zip" | sha256sum -c -
-unzip -q "$tmp/bairelay.zip" -d "$tmp/out"
+# Git Bash on the Windows runner has no unzip, Python is available everywhere
+if command -v unzip >/dev/null; then
+  unzip -q "$tmp/bairelay.zip" -d "$tmp/out"
+else
+  "$(command -v python3 || command -v python)" -m zipfile -e "$tmp/bairelay.zip" "$tmp/out"
+fi
 cp "$tmp/out/${NAME}/bairelay.exe" bin/bairelay.exe
 echo "bairelay ${VERSION} -> bin/bairelay.exe"
