@@ -282,6 +282,7 @@ function escapeHtml(text) {
 
 const TYPE_LABELS = {
   reolink: 'ריולינק',
+  'reolink-battery': 'ריולינק סוללה',
   xiaomi: 'שיומי',
   rtsp: 'RTSP',
   remote: 'אתר מרוחק',
@@ -297,6 +298,13 @@ const FIELDS = {
     ['username', 'שם משתמש', 'text', { ltr: true, placeholder: 'admin' }],
     ['password', 'סיסמה', 'password', { ltr: true }],
     ['pathPrefix', 'תחילית נתיב (מתקדם)', 'text', { ltr: true, placeholder: 'h264Preview' }],
+  ],
+  'reolink-battery': [
+    ['name', 'שם', 'text'],
+    ['uid', 'UID של המצלמה (באפליקציית Reolink: Device Info)', 'text', { ltr: true, placeholder: '9527000XXXXXXXXX' }],
+    ['host', 'כתובת IP (רק אם אין UID)', 'text', { ltr: true, placeholder: '192.168.1.70' }],
+    ['username', 'שם משתמש', 'text', { ltr: true, placeholder: 'admin' }],
+    ['password', 'סיסמה של המצלמה', 'password', { ltr: true }],
   ],
   xiaomi: [
     ['name', 'שם', 'text'],
@@ -450,6 +458,7 @@ function renderEditor() {
 
   const help = {
     reolink: 'ב-NVR של ריולינק יש להפעיל RTSP: הגדרות ← רשת ← שירותי רשת ← RTSP. כל ערוץ ב-NVR הוא מצלמה נפרדת באפליקציה. ערוץ ריק לא יציג תמונה, לכן כדאי להשתמש בכפתור "טען ערוצים פעילים" אחרי מילוי הכתובת והסיסמה.',
+    'reolink-battery': 'למצלמות סוללה של ריולינק (Argus, Altas ועוד) שאין בהן RTSP. המצלמה חייבת להיות באותה רשת כמו המחשב. היא מתעוררת רק כשהמשבצת שלה מוצגת וחוזרת לישון כשלא צופים בה, אבל צפייה ממושכת מרוקנת את הסוללה.',
     xiaomi: 'אם המצלמה בבית אחר, סמן "ברשת אחרת": החיבור יעבור דרך השרתים של שיומי, כמו באפליקציית Mi Home. למצלמה כפולה הוסף שתי מצלמות: עדשה 1 עם הזזה, ועדשה 2 בלי.',
     rtsp: 'לכל מצלמה שתומכת ב-RTSP. בדוק את הכתובת המדויקת במדריך של המצלמה.',
     remote: 'מצלמה שמחוברת ל-go2rtc שרץ באתר אחר (למשל דרך Tailscale). ראה הוראות ב-README.',
@@ -510,6 +519,7 @@ document.querySelectorAll('[data-add]').forEach((btn) => {
     const type = btn.dataset.add;
     const cam = { id: newId(), type, name: '' };
     if (type === 'reolink') Object.assign(cam, { port: 554, channel: 1, username: 'admin' });
+    if (type === 'reolink-battery') Object.assign(cam, { username: 'admin' });
     if (type === 'xiaomi') Object.assign(cam, { lens: '1' });
     draft.push(cam);
     selectedId = cam.id;

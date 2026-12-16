@@ -6,6 +6,7 @@ const path = require('path');
 const { Go2rtc } = require('./go2rtc');
 const { ptzRequest } = require('./ptz');
 const { reolinkChannels } = require('./reolink');
+const { Bairelay } = require('./bairelay');
 
 const API_PORT = 11984;
 const dataDir = app.getPath('userData');
@@ -37,11 +38,11 @@ function saveConfig(config) {
 
 // ---------- go2rtc ----------
 
-function go2rtcBinary() {
-  const name = process.platform === 'win32' ? 'go2rtc.exe' : 'go2rtc';
+function bundledBinary(name) {
+  const file = process.platform === 'win32' ? `${name}.exe` : name;
   // Packaged app: resources/bin, development: <repo>/bin
   const base = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..');
-  return path.join(base, 'bin', name);
+  return path.join(base, 'bin', file);
 }
 
 let logStream = null;
@@ -50,12 +51,20 @@ function writeLog(text) {
   logStream.write(text);
 }
 
-const go2rtc = new Go2rtc({ binary: go2rtcBinary(), dataDir, port: API_PORT, log: writeLog });
+const go2rtc = new Go2rtc({ binary: bundledBinary('go2rtc'), dataDir, port: API_PORT, log: writeLog });
+const bairelay = new Bairelay({ binary: bundledBinary('bairelay'), dataDir, log: writeLog });
 let go2rtcError = null;
 
 async function startGo2rtc() {
+  const { cameras } = loadConfig();
   try {
-    await go2rtc.restart(loadConfig().cameras);
+    // Battery cameras go through bairelay, a failure there must not stop the other cameras
+    await bairelay.restart(cameras);
+  } catch (err) {
+    writeLog(`ERROR (bairelay): ${err.message}\n`);
+  }
+  try {
+    await go2rtc.restart(cameras);
     go2rtcError = null;
   } catch (err) {
     go2rtcError = err.message;
@@ -179,6 +188,6 @@ if (!app.requestSingleInstanceLock()) {
     if (quitting) return;
     event.preventDefault();
     quitting = true;
-    go2rtc.stop().finally(() => app.quit());
+    Promise.allSettled([go2rtc.stop(), bairelay.stop()]).finally(() => app.quit());
   });
 }
