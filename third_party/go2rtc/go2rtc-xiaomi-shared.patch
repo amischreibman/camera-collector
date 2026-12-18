@@ -129,6 +129,98 @@ index fc8c35d..dbd553c 100644
 +	}
 +	return strings.Join(servers, ",")
 +}
+diff --git a/pkg/xiaomi/miss/client.go b/pkg/xiaomi/miss/client.go
+index 85e54f2..49cac30 100644
+--- a/pkg/xiaomi/miss/client.go
++++ b/pkg/xiaomi/miss/client.go
+@@ -263,7 +263,23 @@ func (c *Client) StartMedia(channel, quality, audio string) error {
+ 		)
+ 	}
+ 
+-	// 0 - auto, 1 - sd, 2 - hd, default - hd
++	quality = c.videoQuality(quality)
++
++	if audio == "" {
++		audio = "1"
++	}
++
++	data := binary.BigEndian.AppendUint32(nil, cmdVideoStart)
++	if channel == "" {
++		data = fmt.Appendf(data, `{"videoquality":%s,"enableaudio":%s}`, quality, audio)
++	} else {
++		data = fmt.Appendf(data, `{"videoquality":-1,"videoquality2":%s,"enableaudio":%s}`, quality, audio)
++	}
++	return c.WriteCommand(data)
++}
++
++// videoQuality - MISS videoquality value: 0 - auto, 1 - sd, 2 - hd, default - hd
++func (c *Client) videoQuality(quality string) string {
+ 	switch quality {
+ 	case "", "hd":
+ 		// Some models have broken codec settings in quality 3.
+@@ -271,25 +287,34 @@ func (c *Client) StartMedia(channel, quality, audio string) error {
+ 		// Different models require different default quality settings.
+ 		switch c.model {
+ 		case ModelC200, ModelC300:
+-			quality = "3"
++			return "3"
+ 		default:
+-			quality = "2"
++			return "2"
+ 		}
+ 	case "sd":
+-		quality = "1"
++		return "1"
+ 	case "auto":
+-		quality = "0"
++		return "0"
+ 	}
++	return quality
++}
+ 
++// StartLenses starts the video of the given lenses of a dual-lens camera in one session.
++// The camera marks the packets of the second lens (see Packet.Lens).
++func (c *Client) StartLenses(lens1, lens2 bool, quality, audio string) error {
++	quality = c.videoQuality(quality)
+ 	if audio == "" {
+ 		audio = "1"
+ 	}
+-
++	q1 := "-1"
++	if lens1 {
++		q1 = quality
++	}
+ 	data := binary.BigEndian.AppendUint32(nil, cmdVideoStart)
+-	if channel == "" {
+-		data = fmt.Appendf(data, `{"videoquality":%s,"enableaudio":%s}`, quality, audio)
++	if lens2 {
++		data = fmt.Appendf(data, `{"videoquality":%s,"videoquality2":%s,"enableaudio":%s}`, q1, quality, audio)
+ 	} else {
+-		data = fmt.Appendf(data, `{"videoquality":-1,"videoquality2":%s,"enableaudio":%s}`, quality, audio)
++		data = fmt.Appendf(data, `{"videoquality":%s,"enableaudio":%s}`, q1, audio)
+ 	}
+ 	return c.WriteCommand(data)
+ }
+@@ -376,6 +401,19 @@ func (c *Client) WriteAudio(codecID uint32, payload []byte) error {
+ 	return c.Conn.WritePacket(header, payload)
+ }
+ 
++// Lens - 2 for a video packet of the second lens of a dual-lens camera (seen on mxiang.camera.c500os:
++// the high byte of the flags is 1 for the second lens and 0 for the first one), else 1.
++func (p *Packet) Lens() int {
++	if p.isVideo() && p.Flags>>24&1 == 1 {
++		return 2
++	}
++	return 1
++}
++
++func (p *Packet) isVideo() bool {
++	return p.CodecID == codecH264 || p.CodecID == codecH265
++}
++
+ type Packet struct {
+ 	//Length    uint32
+ 	CodecID   uint32
 diff --git a/pkg/xiaomi/miss/cs2/server.go b/pkg/xiaomi/miss/cs2/server.go
 index 1d3cd54..a576877 100644
 --- a/pkg/xiaomi/miss/cs2/server.go
@@ -336,4 +428,332 @@ index 0000000..aa5c6a2
 +		return &net.UDPAddr{IP: wan, Port: port}, func() { gw.deletePortMapping(port) }, true
 +	}
 +	return nil, nil, false
++}
+diff --git a/pkg/xiaomi/miss/producer.go b/pkg/xiaomi/miss/producer.go
+index ceae044..6f3aa5a 100644
+--- a/pkg/xiaomi/miss/producer.go
++++ b/pkg/xiaomi/miss/producer.go
+@@ -15,24 +15,34 @@ import (
+ type Producer struct {
+ 	core.Connection
+ 	client *Client
++	read   func() (*Packet, error)
++	shared bool
+ }
+ 
+ func Dial(rawURL string) (core.Producer, error) {
+-	client, err := NewClient(rawURL)
++	u, err := url.Parse(rawURL)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-
+-	u, _ := url.Parse(rawURL)
+ 	query := u.Query()
+ 
++	// The lenses of a camera share one session (see shared.go); share=0 turns it off
++	if query.Get("share") != "0" && query.Get("model") != ModelDafang {
++		return dialShared(rawURL, query)
++	}
++
++	client, err := NewClient(rawURL)
++	if err != nil {
++		return nil, err
++	}
++
+ 	err = client.StartMedia(query.Get("channel"), query.Get("subtype"), query.Get("audio"))
+ 	if err != nil {
+ 		_ = client.Close()
+ 		return nil, err
+ 	}
+ 
+-	medias, err := probe(client, query.Get("audio") != "0")
++	medias, err := probe(client.ReadPacket, client.SetDeadline, query.Get("audio") != "0")
+ 	if err != nil {
+ 		_ = client.Close()
+ 		return nil, err
+@@ -49,17 +59,56 @@ func Dial(rawURL string) (core.Producer, error) {
+ 			Transport:  client,
+ 		},
+ 		client: client,
++		read:   client.ReadPacket,
++	}, nil
++}
++
++// dialShared plays one lens of a camera in the session shared by both lenses (see shared.go)
++func dialShared(rawURL string, query url.Values) (core.Producer, error) {
++	lens := 1
++	if query.Get("channel") == "2" {
++		lens = 2
++	}
++
++	s, read, leave, err := joinSession(rawURL, query, lens)
++	if err != nil {
++		return nil, err
++	}
++
++	// audio comes once per session, with the first lens
++	audio := query.Get("audio") != "0" && lens == 1
++	medias, err := probe(read, nil, audio)
++	if err != nil {
++		leave()
++		return nil, err
++	}
++
++	return &Producer{
++		Connection: core.Connection{
++			ID:         core.NewID(),
++			FormatName: "xiaomi/miss",
++			Protocol:   s.client.Protocol(),
++			RemoteAddr: s.client.RemoteAddr().String(),
++			UserAgent:  s.client.Version(),
++			Medias:     medias,
++			Transport:  &sharedTransport{leave: leave},
++		},
++		client: s.client,
++		read:   read,
++		shared: true,
+ 	}, nil
+ }
+ 
+-func probe(client *Client, audio bool) ([]*core.Media, error) {
+-	_ = client.SetDeadline(time.Now().Add(15 * time.Second))
++func probe(read func() (*Packet, error), setDeadline func(time.Time) error, audio bool) ([]*core.Media, error) {
++	if setDeadline != nil {
++		_ = setDeadline(time.Now().Add(15 * time.Second))
++	}
+ 
+ 	var vcodec, acodec *core.Codec
+ 	var firstPCMA *Packet
+ 
+ 	for {
+-		pkt, err := client.ReadPacket()
++		pkt, err := read()
+ 		if err != nil {
+ 			if vcodec != nil {
+ 				err = fmt.Errorf("no audio")
+@@ -105,7 +154,9 @@ func probe(client *Client, audio bool) ([]*core.Media, error) {
+ 		}
+ 	}
+ 
+-	_ = client.SetDeadline(time.Time{})
++	if setDeadline != nil {
++		_ = setDeadline(time.Time{})
++	}
+ 
+ 	medias := []*core.Media{
+ 		{
+@@ -153,8 +204,10 @@ func (p *Producer) Start() error {
+ 	var audioTS uint32
+ 
+ 	for {
+-		_ = p.client.SetDeadline(time.Now().Add(10 * time.Second))
+-		pkt, err := p.client.ReadPacket()
++		if !p.shared {
++			_ = p.client.SetDeadline(time.Now().Add(10 * time.Second))
++		}
++		pkt, err := p.read()
+ 		if err != nil {
+ 			return err
+ 		}
+@@ -226,7 +279,9 @@ func (p *Producer) SendCommand(cmd uint32, payload []byte) ([]byte, error) {
+ }
+ 
+ func (p *Producer) Stop() error {
+-	_ = p.client.StopMedia()
++	if !p.shared {
++		_ = p.client.StopMedia()
++	}
+ 	return p.Connection.Stop()
+ }
+ 
+diff --git a/pkg/xiaomi/miss/shared.go b/pkg/xiaomi/miss/shared.go
+new file mode 100644
+index 0000000..655df0b
+--- /dev/null
++++ b/pkg/xiaomi/miss/shared.go
+@@ -0,0 +1,184 @@
++package miss
++
++import (
++	"errors"
++	"net/url"
++	"strconv"
++	"sync"
++	"time"
++)
++
++// A dual-lens camera gives few P2P sessions (the Mi Home app stops working when two clients hold
++// one each). Unless share=0 is in the URL, the streams of both lenses of one camera (same did and
++// quality) use one session: the camera sends both lenses in it and the packets are split by lens.
++
++type session struct {
++	key     string
++	client  *Client
++	quality string
++	audio   string
++
++	mu     sync.Mutex
++	lenses map[int]chan *Packet
++	err    error
++}
++
++var (
++	sessions   = map[string]*session{}
++	sessionsMu sync.Mutex
++)
++
++var errSessionClosed = errors.New("miss: shared session closed")
++
++func sharedKey(query url.Values) string {
++	return query.Get("did") + "/" + query.Get("subtype")
++}
++
++// joinSession adds a lens to the session of the camera, dialing it when there is none.
++// It returns the function that reads the packets of this lens and the one that leaves the session.
++func joinSession(rawURL string, query url.Values, lens int) (*session, func() (*Packet, error), func(), error) {
++	key := sharedKey(query)
++
++	sessionsMu.Lock()
++	s := sessions[key]
++	if s == nil {
++		client, err := NewClient(rawURL)
++		if err != nil {
++			sessionsMu.Unlock()
++			return nil, nil, nil, err
++		}
++		s = &session{
++			key:     key,
++			client:  client,
++			quality: query.Get("subtype"),
++			audio:   query.Get("audio"),
++			lenses:  map[int]chan *Packet{},
++		}
++		sessions[key] = s
++		go s.worker()
++	}
++	sessionsMu.Unlock()
++
++	s.mu.Lock()
++	if s.lenses[lens] != nil {
++		s.mu.Unlock()
++		return nil, nil, nil, errors.New("miss: lens " + strconv.Itoa(lens) + " is already playing")
++	}
++	ch := make(chan *Packet, 300)
++	s.lenses[lens] = ch
++	err := s.startLocked()
++	s.mu.Unlock()
++
++	if err != nil {
++		s.leave(lens)
++		return nil, nil, nil, err
++	}
++
++	read := func() (*Packet, error) {
++		select {
++		case pkt, ok := <-ch:
++			if !ok {
++				return nil, s.closeErr()
++			}
++			return pkt, nil
++		case <-time.After(10 * time.Second):
++			return nil, errors.New("miss: read media: timeout")
++		}
++	}
++	return s, read, func() { s.leave(lens) }, nil
++}
++
++// startLocked asks the camera for the video of the lenses that are playing.
++func (s *session) startLocked() error {
++	return s.client.StartLenses(s.lenses[1] != nil, s.lenses[2] != nil, s.quality, s.audio)
++}
++
++func (s *session) closeErr() error {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if s.err != nil {
++		return s.err
++	}
++	return errSessionClosed
++}
++
++func (s *session) leave(lens int) {
++	sessionsMu.Lock()
++	s.mu.Lock()
++	ch := s.lenses[lens]
++	delete(s.lenses, lens)
++	last := len(s.lenses) == 0
++	if last && sessions[s.key] == s {
++		delete(sessions, s.key)
++	}
++	if ch != nil {
++		close(ch)
++	}
++	if !last {
++		_ = s.startLocked() // the camera stops sending the lens that left
++	}
++	s.mu.Unlock()
++	sessionsMu.Unlock()
++
++	if last {
++		_ = s.client.StopMedia()
++		_ = s.client.Close()
++	}
++}
++
++// worker reads the session and hands every packet to its lens. Audio goes to the first lens.
++func (s *session) worker() {
++	for {
++		_ = s.client.SetDeadline(time.Now().Add(10 * time.Second))
++		pkt, err := s.client.ReadPacket()
++
++		s.mu.Lock()
++		if err != nil {
++			s.err = err
++			for lens, ch := range s.lenses {
++				close(ch)
++				delete(s.lenses, lens)
++			}
++			s.mu.Unlock()
++
++			sessionsMu.Lock()
++			if sessions[s.key] == s {
++				delete(sessions, s.key)
++			}
++			sessionsMu.Unlock()
++			_ = s.client.Close()
++			return
++		}
++
++		// Split by lens only when both lenses play: with one lens (or a single-lens camera)
++		// every packet belongs to it, whatever its flags.
++		var ch chan *Packet
++		if len(s.lenses) == 1 {
++			for _, c := range s.lenses {
++				ch = c
++			}
++		} else if pkt.isVideo() {
++			ch = s.lenses[pkt.Lens()]
++		} else {
++			ch = s.lenses[1] // audio comes once, with the first lens
++		}
++		if ch != nil {
++			select {
++			case ch <- pkt:
++			default: // a slow consumer must not stop the other lens
++			}
++		}
++		s.mu.Unlock()
++	}
++}
++
++// sharedTransport closes the lens instead of the whole session on Connection.Stop
++type sharedTransport struct {
++	once  sync.Once
++	leave func()
++}
++
++func (t *sharedTransport) Close() error {
++	t.once.Do(t.leave)
++	return nil
 +}

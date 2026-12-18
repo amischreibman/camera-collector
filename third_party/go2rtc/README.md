@@ -18,6 +18,8 @@ sharing: they are not in `device_list_page`), and takes the CS2 servers of the c
 of `miss_get_vendor` (decoded like `PPPP_DecodeString`), instead of the EU servers only. When the home router is
 behind the provider's NAT (UPnP reports a private / 100.64.0.0/10 WAN address), it opens the UDP port on the router
 with UPnP and gives the CS2 servers the router's WAN address, so a camera in another home of the same provider
-connects through the provider's network. go2rtc.exe needs an inbound UDP allow rule in Windows Firewall for this.
+connects through the provider's network. go2rtc.exe needs an inbound UDP allow rule in Windows Firewall for this. Both lenses of a dual-lens camera (same
+`did` and quality) play in one session (`pkg/xiaomi/miss/shared.go`), so the camera keeps a free session for the
+Mi Home app; `share=0` in the URL turns this off.
 
 `src/renderer/vendor/video-rtc.js` is go2rtc's browser player (same license).
