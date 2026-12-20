@@ -1,0 +1,759 @@
+diff --git a/internal/xiaomi/xiaomi.go b/internal/xiaomi/xiaomi.go
+index fc8c35d..dbd553c 100644
+--- a/internal/xiaomi/xiaomi.go
++++ b/internal/xiaomi/xiaomi.go
+@@ -6,6 +6,7 @@ import (
+ 	"errors"
+ 	"fmt"
+ 	"io"
++	"net"
+ 	"net/http"
+ 	"net/url"
+ 	"strconv"
+@@ -655,7 +656,8 @@ func getMissURL(url *url.URL) (string, error) {
+ 		Vendor struct {
+ 			ID     byte `json:"vendor"`
+ 			Params struct {
+-				UID string `json:"p2p_id"`
++				UID        string `json:"p2p_id"`
++				InitString string `json:"init_string"`
+ 			} `json:"vendor_params"`
+ 		} `json:"vendor"`
+ 		PublicKey string `json:"public_key"`
+@@ -676,6 +678,13 @@ func getMissURL(url *url.URL) (string, error) {
+ 		query.Set("uid", v.Vendor.Params.UID)
+ 	}
+ 
++	// The CS2 servers of the camera's region (sg, de, ...) are in the cloud's init string
++	if query.Get("servers") == "" {
++		if servers := decodeInitString(v.Vendor.Params.InitString); servers != "" {
++			query.Set("servers", servers)
++		}
++	}
++
+ 	url.RawQuery = query.Encode()
+ 	return url.String(), nil
+ }
+@@ -740,6 +749,10 @@ func apiDeviceList(w http.ResponseWriter, r *http.Request) {
+ 			return err
+ 		}
+ 
++		// Devices in homes that other users shared with this account (Mi Home "family" sharing)
++		// are not in device_list_page, so they are read home by home.
++		v.List = append(v.List, getSharedHomeDevices(user, region)...)
++
+ 		var items []*api.Source
+ 
+ 		for _, device := range v.List {
+@@ -762,6 +775,45 @@ func apiDeviceList(w http.ResponseWriter, r *http.Request) {
+ 	}
+ }
+ 
++// getSharedHomeDevices returns the devices in the homes that other users shared with this account.
++// Errors are skipped: the account's own devices are still listed.
++func getSharedHomeDevices(user, region string) []*Device {
++	res, err := cloudRequest(user, region, "/v2/homeroom/gethome",
++		`{"fetch_share":true,"fetch_share_dev":true,"limit":300,"app_ver":7}`)
++	if err != nil {
++		return nil
++	}
++	var homes struct {
++		Shared []struct {
++			ID  json.Number `json:"id"`
++			UID json.Number `json:"uid"`
++		} `json:"share_home_list"`
++	}
++	if err = json.Unmarshal(res, &homes); err != nil {
++		return nil
++	}
++
++	var devices []*Device
++	for _, home := range homes.Shared {
++		params := fmt.Sprintf(
++			`{"home_owner":%s,"home_id":%s,"limit":300,"get_split_device":true,"support_smart_home":true}`,
++			home.UID, home.ID,
++		)
++		res, err = cloudRequest(user, region, "/v2/home/home_device_list", params)
++		if err != nil {
++			continue
++		}
++		var v struct {
++			List []*Device `json:"device_info"`
++		}
++		if err = json.Unmarshal(res, &v); err != nil {
++			continue
++		}
++		devices = append(devices, v.List...)
++	}
++	return devices
++}
++
+ type Device struct {
+ 	Did   string `json:"did"`
+ 	Name  string `json:"name"`
+@@ -835,3 +887,37 @@ func GetBaseURL(region string) string {
+ 	}
+ 	return "https://api.io.mi.com/app"
+ }
++
++// decodeInitString decodes a CS2 (PPPP) init string to its server list,
++// like "8.222.236.46,47.245.109.243,8.222.237.95". Local addresses are dropped.
++// Algorithm of PPPP_DecodeString (github.com/nosoop/pppp_api, gitlab.com/bettse/pppp_decodestring).
++func decodeInitString(s string) string {
++	table := []byte{
++		0x49, 0x59, 0x43, 0x3d, 0xb5, 0xbf, 0x6d, 0xa3, 0x47, 0x53, 0x4f, 0x61, 0x65, 0xe3, 0x71, 0xe9,
++		0x67, 0x7f, 0x02, 0x03, 0x0b, 0xad, 0xb3, 0x89, 0x2b, 0x2f, 0x35, 0xc1, 0x6b, 0x8b, 0x95, 0x97,
++		0x11, 0xe5, 0xa7, 0x0d, 0xef, 0xf1, 0x05, 0x07, 0x83, 0xfb, 0x9d, 0x3b, 0xc5, 0xc7, 0x13, 0x17,
++		0x1d, 0x1f, 0x25, 0x29, 0xd3, 0xdf,
++	}
++	if i := strings.IndexByte(s, ':'); i >= 0 {
++		s = s[:i]
++	}
++	out := make([]byte, 0, len(s)/2)
++	for i := 0; i+1 < len(s); i += 2 {
++		if s[i] < 'A' || s[i] > 'P' || s[i+1] < 'A' || s[i+1] > 'P' {
++			return ""
++		}
++		b := byte(57)
++		for _, x := range out {
++			b ^= x
++		}
++		v := (s[i]-'A')<<4 + (s[i+1] - 'A')
++		out = append(out, b^table[(i/2)%len(table)]^v)
++	}
++	var servers []string
++	for _, ip := range strings.Split(string(out), ",") {
++		if addr := net.ParseIP(strings.TrimSpace(ip)); addr != nil && !addr.IsLoopback() && !addr.IsPrivate() {
++			servers = append(servers, addr.String())
++		}
++	}
++	return strings.Join(servers, ",")
++}
+diff --git a/pkg/xiaomi/miss/client.go b/pkg/xiaomi/miss/client.go
+index 85e54f2..49cac30 100644
+--- a/pkg/xiaomi/miss/client.go
++++ b/pkg/xiaomi/miss/client.go
+@@ -263,7 +263,23 @@ func (c *Client) StartMedia(channel, quality, audio string) error {
+ 		)
+ 	}
+ 
+-	// 0 - auto, 1 - sd, 2 - hd, default - hd
++	quality = c.videoQuality(quality)
++
++	if audio == "" {
++		audio = "1"
++	}
++
++	data := binary.BigEndian.AppendUint32(nil, cmdVideoStart)
++	if channel == "" {
++		data = fmt.Appendf(data, `{"videoquality":%s,"enableaudio":%s}`, quality, audio)
++	} else {
++		data = fmt.Appendf(data, `{"videoquality":-1,"videoquality2":%s,"enableaudio":%s}`, quality, audio)
++	}
++	return c.WriteCommand(data)
++}
++
++// videoQuality - MISS videoquality value: 0 - auto, 1 - sd, 2 - hd, default - hd
++func (c *Client) videoQuality(quality string) string {
+ 	switch quality {
+ 	case "", "hd":
+ 		// Some models have broken codec settings in quality 3.
+@@ -271,25 +287,34 @@ func (c *Client) StartMedia(channel, quality, audio string) error {
+ 		// Different models require different default quality settings.
+ 		switch c.model {
+ 		case ModelC200, ModelC300:
+-			quality = "3"
++			return "3"
+ 		default:
+-			quality = "2"
++			return "2"
+ 		}
+ 	case "sd":
+-		quality = "1"
++		return "1"
+ 	case "auto":
+-		quality = "0"
++		return "0"
+ 	}
++	return quality
++}
+ 
++// StartLenses starts the video of the given lenses of a dual-lens camera in one session.
++// The camera marks the packets of the second lens (see Packet.Lens).
++func (c *Client) StartLenses(lens1, lens2 bool, quality, audio string) error {
++	quality = c.videoQuality(quality)
+ 	if audio == "" {
+ 		audio = "1"
+ 	}
+-
++	q1 := "-1"
++	if lens1 {
++		q1 = quality
++	}
+ 	data := binary.BigEndian.AppendUint32(nil, cmdVideoStart)
+-	if channel == "" {
+-		data = fmt.Appendf(data, `{"videoquality":%s,"enableaudio":%s}`, quality, audio)
++	if lens2 {
++		data = fmt.Appendf(data, `{"videoquality":%s,"videoquality2":%s,"enableaudio":%s}`, q1, quality, audio)
+ 	} else {
+-		data = fmt.Appendf(data, `{"videoquality":-1,"videoquality2":%s,"enableaudio":%s}`, quality, audio)
++		data = fmt.Appendf(data, `{"videoquality":%s,"enableaudio":%s}`, q1, audio)
+ 	}
+ 	return c.WriteCommand(data)
+ }
+@@ -376,6 +401,19 @@ func (c *Client) WriteAudio(codecID uint32, payload []byte) error {
+ 	return c.Conn.WritePacket(header, payload)
+ }
+ 
++// Lens - 2 for a video packet of the second lens of a dual-lens camera (seen on mxiang.camera.c500os:
++// the high byte of the flags is 1 for the second lens and 0 for the first one), else 1.
++func (p *Packet) Lens() int {
++	if p.isVideo() && p.Flags>>24&1 == 1 {
++		return 2
++	}
++	return 1
++}
++
++func (p *Packet) isVideo() bool {
++	return p.CodecID == codecH264 || p.CodecID == codecH265
++}
++
+ type Packet struct {
+ 	//Length    uint32
+ 	CodecID   uint32
+diff --git a/pkg/xiaomi/miss/cs2/server.go b/pkg/xiaomi/miss/cs2/server.go
+index 1d3cd54..a576877 100644
+--- a/pkg/xiaomi/miss/cs2/server.go
++++ b/pkg/xiaomi/miss/cs2/server.go
+@@ -113,6 +113,14 @@ func serverHandshake(uid string, servers []string) (net.Conn, error) {
+ 		_ = probe.Close()
+ 	}
+ 
++	// Behind the provider's NAT give the router's WAN address instead of the LAN one:
++	// a camera in another home of the same provider reaches us through the provider's network.
++	if addr, unmap, ok := providerAddress(local.IP, local.Port); ok {
++		defer unmap()
++		logf("cs2: router behind the provider NAT, camera can reach us at %s", addr)
++		local = addr
++	}
++
+ 	req := packet(msgP2PReq, append(did, marshalAddr(local)...))
+ 	punch := packet(msgPunchPkt, did)
+ 
+diff --git a/pkg/xiaomi/miss/cs2/upnp.go b/pkg/xiaomi/miss/cs2/upnp.go
+new file mode 100644
+index 0000000..aa5c6a2
+--- /dev/null
++++ b/pkg/xiaomi/miss/cs2/upnp.go
+@@ -0,0 +1,183 @@
++package cs2
++
++import (
++	"bytes"
++	"fmt"
++	"io"
++	"net"
++	"net/http"
++	"net/url"
++	"regexp"
++	"strings"
++	"time"
++)
++
++// Behind a carrier-grade NAT (the provider puts many homes behind one public IP) a camera of
++// another home of the same provider can only reach us through the provider's network.
++// upnpGateway asks the home router (UPnP IGD) for its WAN address and opens our UDP port there,
++// so the address we give the CS2 servers is one the camera can reach directly.
++
++type upnpGateway struct {
++	control string
++	service string
++}
++
++var reLocation = regexp.MustCompile(`(?i)\r\nlocation:\s*(\S+)`)
++
++// discoverGateways - all UPnP routers that answer in 2 seconds (a home can have a second router as access point)
++func discoverGateways(localIP net.IP) []*upnpGateway {
++	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: localIP})
++	if err != nil {
++		return nil
++	}
++	defer conn.Close()
++
++	services := []string{
++		"urn:schemas-upnp-org:service:WANIPConnection:1",
++		"urn:schemas-upnp-org:service:WANIPConnection:2",
++		"urn:schemas-upnp-org:service:WANPPPConnection:1",
++	}
++	ssdp := &net.UDPAddr{IP: net.IPv4(239, 255, 255, 250), Port: 1900}
++	for _, st := range services {
++		req := "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: " + st + "\r\n\r\n"
++		_, _ = conn.WriteToUDP([]byte(req), ssdp)
++	}
++
++	var gateways []*upnpGateway
++	seen := map[string]bool{}
++	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
++	buf := make([]byte, 2048)
++	for {
++		n, _, err := conn.ReadFromUDP(buf)
++		if err != nil {
++			return gateways
++		}
++		m := reLocation.FindSubmatch(buf[:n])
++		if m == nil || seen[string(m[1])] {
++			continue
++		}
++		seen[string(m[1])] = true
++		if gw := gatewayFromDescription(string(m[1]), services); gw != nil {
++			gateways = append(gateways, gw)
++		}
++	}
++}
++
++func gatewayFromDescription(location string, services []string) *upnpGateway {
++	client := http.Client{Timeout: 3 * time.Second}
++	res, err := client.Get(location)
++	if err != nil {
++		return nil
++	}
++	b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
++	_ = res.Body.Close()
++	desc := string(b)
++
++	base, err := url.Parse(location)
++	if err != nil {
++		return nil
++	}
++	for _, st := range services {
++		i := strings.Index(desc, "<serviceType>"+st+"</serviceType>")
++		if i < 0 {
++			continue
++		}
++		rest := desc[i:]
++		j := strings.Index(rest, "<controlURL>")
++		k := strings.Index(rest, "</controlURL>")
++		if j < 0 || k < j {
++			continue
++		}
++		ref, err := url.Parse(strings.TrimSpace(rest[j+len("<controlURL>") : k]))
++		if err != nil {
++			continue
++		}
++		return &upnpGateway{control: base.ResolveReference(ref).String(), service: st}
++	}
++	return nil
++}
++
++func (g *upnpGateway) soap(action, args string) (string, error) {
++	body := `<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" ` +
++		`s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:` + action +
++		` xmlns:u="` + g.service + `">` + args + `</u:` + action + `></s:Body></s:Envelope>`
++	req, err := http.NewRequest("POST", g.control, bytes.NewBufferString(body))
++	if err != nil {
++		return "", err
++	}
++	req.Header.Set("Content-Type", `text/xml; charset="utf-8"`)
++	req.Header.Set("SOAPAction", `"`+g.service+`#`+action+`"`)
++	client := http.Client{Timeout: 3 * time.Second}
++	res, err := client.Do(req)
++	if err != nil {
++		return "", err
++	}
++	defer res.Body.Close()
++	b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<16))
++	if res.StatusCode != http.StatusOK {
++		return "", fmt.Errorf("cs2: upnp: %s: %s", action, res.Status)
++	}
++	return string(b), nil
++}
++
++func (g *upnpGateway) externalIP() net.IP {
++	res, err := g.soap("GetExternalIPAddress", "")
++	if err != nil {
++		return nil
++	}
++	i := strings.Index(res, "<NewExternalIPAddress>")
++	j := strings.Index(res, "</NewExternalIPAddress>")
++	if i < 0 || j < i {
++		return nil
++	}
++	return net.ParseIP(strings.TrimSpace(res[i+len("<NewExternalIPAddress>") : j])).To4()
++}
++
++func (g *upnpGateway) addPortMapping(port int, internal net.IP) error {
++	_, err := g.soap("AddPortMapping", fmt.Sprintf(
++		"<NewRemoteHost></NewRemoteHost><NewExternalPort>%d</NewExternalPort><NewProtocol>UDP</NewProtocol>"+
++			"<NewInternalPort>%d</NewInternalPort><NewInternalClient>%s</NewInternalClient><NewEnabled>1</NewEnabled>"+
++			"<NewPortMappingDescription>go2rtc xiaomi</NewPortMappingDescription><NewLeaseDuration>120</NewLeaseDuration>",
++		port, port, internal,
++	))
++	return err
++}
++
++func (g *upnpGateway) deletePortMapping(port int) {
++	_, _ = g.soap("DeletePortMapping", fmt.Sprintf(
++		"<NewRemoteHost></NewRemoteHost><NewExternalPort>%d</NewExternalPort><NewProtocol>UDP</NewProtocol>", port,
++	))
++}
++
++// isProviderNAT - the router's WAN address is not a public one (RFC 1918 or RFC 6598 shared space)
++func isProviderNAT(ip net.IP) bool {
++	if ip == nil {
++		return false
++	}
++	if ip.IsPrivate() {
++		return true
++	}
++	_, cgnat, _ := net.ParseCIDR("100.64.0.0/10")
++	return cgnat.Contains(ip)
++}
++
++// providerAddress returns the router's WAN address with our UDP port opened on it, when the router
++// is behind the provider's NAT. close removes the port mapping. ok is false when not needed or not possible.
++func providerAddress(localIP net.IP, port int) (addr *net.UDPAddr, close func(), ok bool) {
++	if localIP == nil || !localIP.IsPrivate() {
++		return nil, nil, false
++	}
++	lan := &net.IPNet{IP: localIP.Mask(net.CIDRMask(24, 32)), Mask: net.CIDRMask(24, 32)}
++	for _, gw := range discoverGateways(localIP) {
++		wan := gw.externalIP()
++		// skip a second router that only serves as access point inside our LAN
++		if !isProviderNAT(wan) || lan.Contains(wan) {
++			continue
++		}
++		if err := gw.addPortMapping(port, localIP); err != nil {
++			continue
++		}
++		return &net.UDPAddr{IP: wan, Port: port}, func() { gw.deletePortMapping(port) }, true
++	}
++	return nil, nil, false
++}
+diff --git a/pkg/xiaomi/miss/producer.go b/pkg/xiaomi/miss/producer.go
+index ceae044..6f3aa5a 100644
+--- a/pkg/xiaomi/miss/producer.go
++++ b/pkg/xiaomi/miss/producer.go
+@@ -15,24 +15,34 @@ import (
+ type Producer struct {
+ 	core.Connection
+ 	client *Client
++	read   func() (*Packet, error)
++	shared bool
+ }
+ 
+ func Dial(rawURL string) (core.Producer, error) {
+-	client, err := NewClient(rawURL)
++	u, err := url.Parse(rawURL)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-
+-	u, _ := url.Parse(rawURL)
+ 	query := u.Query()
+ 
++	// The lenses of a camera share one session (see shared.go); share=0 turns it off
++	if query.Get("share") != "0" && query.Get("model") != ModelDafang {
++		return dialShared(rawURL, query)
++	}
++
++	client, err := NewClient(rawURL)
++	if err != nil {
++		return nil, err
++	}
++
+ 	err = client.StartMedia(query.Get("channel"), query.Get("subtype"), query.Get("audio"))
+ 	if err != nil {
+ 		_ = client.Close()
+ 		return nil, err
+ 	}
+ 
+-	medias, err := probe(client, query.Get("audio") != "0")
++	medias, err := probe(client.ReadPacket, client.SetDeadline, query.Get("audio") != "0")
+ 	if err != nil {
+ 		_ = client.Close()
+ 		return nil, err
+@@ -49,17 +59,56 @@ func Dial(rawURL string) (core.Producer, error) {
+ 			Transport:  client,
+ 		},
+ 		client: client,
++		read:   client.ReadPacket,
++	}, nil
++}
++
++// dialShared plays one lens of a camera in the session shared by both lenses (see shared.go)
++func dialShared(rawURL string, query url.Values) (core.Producer, error) {
++	lens := 1
++	if query.Get("channel") == "2" {
++		lens = 2
++	}
++
++	s, read, leave, err := joinSession(rawURL, query, lens)
++	if err != nil {
++		return nil, err
++	}
++
++	// audio comes once per session, with the first lens
++	audio := query.Get("audio") != "0" && lens == 1
++	medias, err := probe(read, nil, audio)
++	if err != nil {
++		leave()
++		return nil, err
++	}
++
++	return &Producer{
++		Connection: core.Connection{
++			ID:         core.NewID(),
++			FormatName: "xiaomi/miss",
++			Protocol:   s.client.Protocol(),
++			RemoteAddr: s.client.RemoteAddr().String(),
++			UserAgent:  s.client.Version(),
++			Medias:     medias,
++			Transport:  &sharedTransport{leave: leave},
++		},
++		client: s.client,
++		read:   read,
++		shared: true,
+ 	}, nil
+ }
+ 
+-func probe(client *Client, audio bool) ([]*core.Media, error) {
+-	_ = client.SetDeadline(time.Now().Add(15 * time.Second))
++func probe(read func() (*Packet, error), setDeadline func(time.Time) error, audio bool) ([]*core.Media, error) {
++	if setDeadline != nil {
++		_ = setDeadline(time.Now().Add(15 * time.Second))
++	}
+ 
+ 	var vcodec, acodec *core.Codec
+ 	var firstPCMA *Packet
+ 
+ 	for {
+-		pkt, err := client.ReadPacket()
++		pkt, err := read()
+ 		if err != nil {
+ 			if vcodec != nil {
+ 				err = fmt.Errorf("no audio")
+@@ -105,7 +154,9 @@ func probe(client *Client, audio bool) ([]*core.Media, error) {
+ 		}
+ 	}
+ 
+-	_ = client.SetDeadline(time.Time{})
++	if setDeadline != nil {
++		_ = setDeadline(time.Time{})
++	}
+ 
+ 	medias := []*core.Media{
+ 		{
+@@ -153,8 +204,10 @@ func (p *Producer) Start() error {
+ 	var audioTS uint32
+ 
+ 	for {
+-		_ = p.client.SetDeadline(time.Now().Add(10 * time.Second))
+-		pkt, err := p.client.ReadPacket()
++		if !p.shared {
++			_ = p.client.SetDeadline(time.Now().Add(10 * time.Second))
++		}
++		pkt, err := p.read()
+ 		if err != nil {
+ 			return err
+ 		}
+@@ -226,7 +279,9 @@ func (p *Producer) SendCommand(cmd uint32, payload []byte) ([]byte, error) {
+ }
+ 
+ func (p *Producer) Stop() error {
+-	_ = p.client.StopMedia()
++	if !p.shared {
++		_ = p.client.StopMedia()
++	}
+ 	return p.Connection.Stop()
+ }
+ 
+diff --git a/pkg/xiaomi/miss/shared.go b/pkg/xiaomi/miss/shared.go
+new file mode 100644
+index 0000000..655df0b
+--- /dev/null
++++ b/pkg/xiaomi/miss/shared.go
+@@ -0,0 +1,184 @@
++package miss
++
++import (
++	"errors"
++	"net/url"
++	"strconv"
++	"sync"
++	"time"
++)
++
++// A dual-lens camera gives few P2P sessions (the Mi Home app stops working when two clients hold
++// one each). Unless share=0 is in the URL, the streams of both lenses of one camera (same did and
++// quality) use one session: the camera sends both lenses in it and the packets are split by lens.
++
++type session struct {
++	key     string
++	client  *Client
++	quality string
++	audio   string
++
++	mu     sync.Mutex
++	lenses map[int]chan *Packet
++	err    error
++}
++
++var (
++	sessions   = map[string]*session{}
++	sessionsMu sync.Mutex
++)
++
++var errSessionClosed = errors.New("miss: shared session closed")
++
++func sharedKey(query url.Values) string {
++	return query.Get("did") + "/" + query.Get("subtype")
++}
++
++// joinSession adds a lens to the session of the camera, dialing it when there is none.
++// It returns the function that reads the packets of this lens and the one that leaves the session.
++func joinSession(rawURL string, query url.Values, lens int) (*session, func() (*Packet, error), func(), error) {
++	key := sharedKey(query)
++
++	sessionsMu.Lock()
++	s := sessions[key]
++	if s == nil {
++		client, err := NewClient(rawURL)
++		if err != nil {
++			sessionsMu.Unlock()
++			return nil, nil, nil, err
++		}
++		s = &session{
++			key:     key,
++			client:  client,
++			quality: query.Get("subtype"),
++			audio:   query.Get("audio"),
++			lenses:  map[int]chan *Packet{},
++		}
++		sessions[key] = s
++		go s.worker()
++	}
++	sessionsMu.Unlock()
++
++	s.mu.Lock()
++	if s.lenses[lens] != nil {
++		s.mu.Unlock()
++		return nil, nil, nil, errors.New("miss: lens " + strconv.Itoa(lens) + " is already playing")
++	}
++	ch := make(chan *Packet, 300)
++	s.lenses[lens] = ch
++	err := s.startLocked()
++	s.mu.Unlock()
++
++	if err != nil {
++		s.leave(lens)
++		return nil, nil, nil, err
++	}
++
++	read := func() (*Packet, error) {
++		select {
++		case pkt, ok := <-ch:
++			if !ok {
++				return nil, s.closeErr()
++			}
++			return pkt, nil
++		case <-time.After(10 * time.Second):
++			return nil, errors.New("miss: read media: timeout")
++		}
++	}
++	return s, read, func() { s.leave(lens) }, nil
++}
++
++// startLocked asks the camera for the video of the lenses that are playing.
++func (s *session) startLocked() error {
++	return s.client.StartLenses(s.lenses[1] != nil, s.lenses[2] != nil, s.quality, s.audio)
++}
++
++func (s *session) closeErr() error {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if s.err != nil {
++		return s.err
++	}
++	return errSessionClosed
++}
++
++func (s *session) leave(lens int) {
++	sessionsMu.Lock()
++	s.mu.Lock()
++	ch := s.lenses[lens]
++	delete(s.lenses, lens)
++	last := len(s.lenses) == 0
++	if last && sessions[s.key] == s {
++		delete(sessions, s.key)
++	}
++	if ch != nil {
++		close(ch)
++	}
++	if !last {
++		_ = s.startLocked() // the camera stops sending the lens that left
++	}
++	s.mu.Unlock()
++	sessionsMu.Unlock()
++
++	if last {
++		_ = s.client.StopMedia()
++		_ = s.client.Close()
++	}
++}
++
++// worker reads the session and hands every packet to its lens. Audio goes to the first lens.
++func (s *session) worker() {
++	for {
++		_ = s.client.SetDeadline(time.Now().Add(10 * time.Second))
++		pkt, err := s.client.ReadPacket()
++
++		s.mu.Lock()
++		if err != nil {
++			s.err = err
++			for lens, ch := range s.lenses {
++				close(ch)
++				delete(s.lenses, lens)
++			}
++			s.mu.Unlock()
++
++			sessionsMu.Lock()
++			if sessions[s.key] == s {
++				delete(sessions, s.key)
++			}
++			sessionsMu.Unlock()
++			_ = s.client.Close()
++			return
++		}
++
++		// Split by lens only when both lenses play: with one lens (or a single-lens camera)
++		// every packet belongs to it, whatever its flags.
++		var ch chan *Packet
++		if len(s.lenses) == 1 {
++			for _, c := range s.lenses {
++				ch = c
++			}
++		} else if pkt.isVideo() {
++			ch = s.lenses[pkt.Lens()]
++		} else {
++			ch = s.lenses[1] // audio comes once, with the first lens
++		}
++		if ch != nil {
++			select {
++			case ch <- pkt:
++			default: // a slow consumer must not stop the other lens
++			}
++		}
++		s.mu.Unlock()
++	}
++}
++
++// sharedTransport closes the lens instead of the whole session on Connection.Stop
++type sharedTransport struct {
++	once  sync.Once
++	leave func()
++}
++
++func (t *sharedTransport) Close() error {
++	t.once.Do(t.leave)
++	return nil
++}
