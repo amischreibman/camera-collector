@@ -20,6 +20,9 @@ jobs:
       - name: Build go2rtc with the Xiaomi pan/tilt patch
         shell: bash
         run: bash scripts/build-go2rtc.sh
+      - name: Download bairelay (Reolink battery cameras)
+        shell: bash
+        run: bash scripts/get-bairelay.sh
       - run: npm ci
       - run: npm test
       - name: Build installer and portable exe

@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('api', {
   xiaomiLogin: (form) => ipcRenderer.invoke('xiaomi:login', form),
   xiaomiUsers: () => ipcRenderer.invoke('xiaomi:users'),
   xiaomiDevices: (args) => ipcRenderer.invoke('xiaomi:devices', args),
+  reolinkChannels: (args) => ipcRenderer.invoke('reolink:channels', args),
   openLog: () => ipcRenderer.invoke('openLog'),
   openDataDir: () => ipcRenderer.invoke('openDataDir'),
 });

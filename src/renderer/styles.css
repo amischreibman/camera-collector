@@ -49,8 +49,14 @@ button.primary:hover { background: #1d4ed8; }
   height: 20px;
   direction: ltr;
 }
+.layout-icon.vertical { width: 14px; height: 22px; }
+.layouts { align-items: center; }
+.layout-sep { width: 1px; align-self: stretch; background: #444; margin: 0 4px; }
 .layout-icon i { background: #888; border-radius: 1px; }
-.layout-btn.active .layout-icon i { background: #fff; }
+.layout-btn.active .layout-icon.vertical { width: 14px; height: 22px; }
+.layouts { align-items: center; }
+.layout-sep { width: 1px; align-self: stretch; background: #444; margin: 0 4px; }
+.layout-icon i { background: #fff; }
 .error-banner { color: #fca5a5; }
 
 /* ---------- grid ---------- */
@@ -62,7 +68,20 @@ button.primary:hover { background: #1d4ed8; }
   padding: 3px;
   min-height: 0;
   direction: ltr; /* keep the same tile order as the layout icons */
+  position: relative;
 }
+
+/* Draggable dividers, laid over the gaps between tiles */
+.splitter {
+  position: absolute;
+  z-index: 5;
+  background: transparent;
+  transition: background .1s;
+  touch-action: none;
+}
+.splitter-cols { top: 0; bottom: 0; width: 9px; margin-left: -4px; cursor: col-resize; }
+.splitter-rows { left: 0; right: 0; height: 9px; margin-top: -4px; cursor: row-resize; }
+.splitter:hover, .splitter.active { background: #2563eb88; }
 
 .tile {
   position: relative;
