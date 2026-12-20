@@ -79,6 +79,9 @@ cam-player, cam-player video {
   height: 100%;
 }
 cam-player video { object-fit: contain; background: #000; }
+cam-player { overflow: hidden; }
+cam-player.zoomed { cursor: grab; }
+cam-player.panning { cursor: grabbing; }
 
 .empty {
   position: absolute;
